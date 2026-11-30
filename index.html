@@ -1,0 +1,114 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Imagination Engine | Mountaintop</title>
+<script src="https://aframe.io/releases/1.7.1/aframe.min.js"></script>
+
+<script>
+AFRAME.registerComponent('magic-stone', {
+  init: function () {
+    let glowing = false;
+    this.el.addEventListener('click', () => {
+      glowing = !glowing;
+      this.el.setAttribute('material', {
+        color: glowing ? '#87e7cc' : '#96958d',
+        emissive: glowing ? '#287963' : '#000000',
+        emissiveIntensity: glowing ? 0.6 : 0
+      });
+    });
+  }
+});
+</script>
+</head>
+
+<body>
+<a-scene
+  webxr="optionalFeatures: hand-tracking, local-floor"
+  renderer="antialias: true"
+  fog="type: linear; color: #a4c4cf; near: 16; far: 58">
+
+  <a-sky color="#b8d8e3"></a-sky>
+
+  <a-entity light="type: ambient; intensity: 0.85"></a-entity>
+  <a-entity light="type: directional; intensity: 1.2; color: #fff2ce"
+    position="-4 9 -3"></a-entity>
+
+  <!-- Mountaintop -->
+  <a-cylinder position="0 -0.42 0"
+    radius="5" height="0.84"
+    color="#758668"></a-cylinder>
+
+  <a-cylinder position="0 -3 0"
+    radius="4.8" height="5.2"
+    color="#747d75"></a-cylinder>
+
+  <!-- Distant mountains -->
+  <a-cone position="-14 -2 -18"
+    radius-bottom="8" height="14"
+    color="#617e78"></a-cone>
+
+  <a-cone position="-5 -1 -25"
+    radius-bottom="10" height="18"
+    color="#72918b"></a-cone>
+
+  <a-cone position="10 -2 -24"
+    radius-bottom="9" height="16"
+    color="#8ba5a2"></a-cone>
+
+  <a-cone position="22 -1 -15"
+    radius-bottom="10" height="19"
+    color="#617e78"></a-cone>
+
+  <a-cone position="-22 -2 4"
+    radius-bottom="10" height="16"
+    color="#72918b"></a-cone>
+
+  <a-cone position="22 -2 15"
+    radius-bottom="9" height="16"
+    color="#72918b"></a-cone>
+
+  <a-cone position="0 -1 25"
+    radius-bottom="12" height="18"
+    color="#617e78"></a-cone>
+
+  <!-- Wooden pedestal -->
+  <a-cylinder position="0 0.45 -0.7"
+    radius="0.3" height="0.9"
+    color="#795940"></a-cylinder>
+
+  <a-cylinder position="0 0.92 -0.7"
+    radius="0.4" height="0.08"
+    color="#aa8059"></a-cylinder>
+
+  <!-- First interactive object -->
+  <a-dodecahedron
+    class="interactive"
+    grabbable
+    magic-stone
+    position="0 1.08 -0.7"
+    radius="0.12"
+    color="#96958d">
+  </a-dodecahedron>
+
+  <!-- Participant -->
+  <a-entity>
+    <a-camera
+      position="0 1.6 0"
+      wasd-controls="enabled: false"
+      cursor="rayOrigin: mouse"
+      raycaster="objects: .interactive">
+    </a-camera>
+
+    <a-entity hand-tracking-grab-controls="hand: left">
+    </a-entity>
+
+    <a-entity hand-tracking-grab-controls="hand: right">
+    </a-entity>
+  </a-entity>
+
+</a-scene>
+</body>
+</html>
