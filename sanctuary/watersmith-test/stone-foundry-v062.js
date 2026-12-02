@@ -123,7 +123,7 @@ AFRAME.registerComponent('stone-foundry',{
  },
  sample(side,rig,dt){
   const h=this.hand[side],hand=document.querySelector('[court-hand="hand:'+side+'"]')?.components['court-hand'];
-  if(!hand?.root?.visible||![0,4,5,9,20].every(i=>hand.valid[i])){this.release(h);h.pinched=false;h.last=null;return;}
+  if(!hand?.root?.visible||![0,4,5,9,20].every(i=>hand.valid[i])){h.lost=(h.lost||0)+dt;if(h.lost>.18){this.release(h);h.pinched=false;h.last=null;}return;}h.lost=0;
   const j=hand.joints,p=j[4].clone().lerp(j[9],.5);rig.localToWorld(p);
   const pinched=j[4].distanceTo(j[9])<(h.pinched?.037:.024);
   const x=j[5].clone().sub(j[20]).normalize(),y=j[5].clone().lerp(j[20],.5).sub(j[0]).normalize(),z=x.clone().cross(y).normalize();y.copy(z).cross(x).normalize();
@@ -140,7 +140,7 @@ AFRAME.registerComponent('stone-foundry',{
    const a=1-Math.exp(-dt*22);h.target.lerp(target,a);h.rot.slerp(rot,a);
    b.position.set(h.target.x,h.target.y,h.target.z);b.quaternion.set(h.rot.x,h.rot.y,h.rot.z,h.rot.w);b.velocity.setZero();b.angularVelocity.setZero();b.aabbNeedsUpdate=true;b.wakeUp();
   }
-  if(h.held&&!pinched)this.release(h);h.pinched=pinched;
+  if(h.held&&!pinched){h.openTime=(h.openTime||0)+dt;if(h.openTime>.045)this.release(h);}else h.openTime=0;h.pinched=pinched;
  },
  tick(time,delta){
   if(!this.ready)return;const dt=clamp((delta||16)/1000,.001,.05),active=window.WatersmithWorld?.station()==='foundry',rig=document.getElementById('rig')?.object3D;
