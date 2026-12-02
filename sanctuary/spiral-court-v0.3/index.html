@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spiral Court · Sanctuary v0.3</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spiral Court · Sanctuary v0.3.1</title>
 <script src="../v0.1/vendor/aframe-v1.7.1.min.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#071c23;color:#e5fcf4;font:15px system-ui}#hud{position:fixed;z-index:3;left:12px;top:12px;max-width:min(390px,calc(100% - 24px));background:#091d25e8;border:1px solid #48736d;border-radius:16px;padding:14px;box-shadow:0 4px 24px #0005}h1{font-size:24px;margin:3px 0}small{color:#9ebdb9}p{margin:7px 0}button{color:#ecfff5;background:#163d43;border:1px solid #4d8b84;border-radius:9px;padding:9px;cursor:pointer}button:focus-visible{outline:3px solid white}#keys{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:8px 0}#keys button{padding:9px 3px}#status{min-height:2.5em;color:#bce9df}#hud[hidden]{display:none}label{display:flex;align-items:center;gap:6px}input[type=range]{width:100px}#note{font-size:12px}#collapse{float:right}#body[hidden]{display:none}
@@ -10,8 +10,8 @@
 const midi=[48,50,52,53,55,57,59,60,62,64,65,67,69,71,72];
 const notes=midi.map(n=>440*Math.pow(2,(n-69)/12));
 const labels=midi.map(n=>['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][n%12]+(Math.floor(n/12)-1));
-const places={tide:[0,0],garden:[-4.1,0],gong:[4.1,0]};
-let station='tide',gongVoices=[],gongGlow,gongFace,trail=[],drops=[],plantLights=[];
+const places={tide:[0,0],garden:[-4.1,-.25],gong:[4.1,-.40]};
+let station='tide',stationChanged=0,gongFace,gongMesh,gongLines=[],gongRings=[],gongSurface=[],gongMaterial,gongMarker,drops=[],plantLights=[];
 const families=['Stone','Water','Wind','Light'];
 const colors=['#72a89b','#31d8c3','#9cc4df','#f3dca2'];
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -89,18 +89,79 @@ function spawnDrop(i,v){
 }
 function go(name){
  if(!places[name])return;
- station=name;const rig=$('rig');const [x,z]=places[name];rig.object3D.position.set(x,0,z);
+ station=name;stationChanged=performance.now();const rig=$('rig');const [x,z]=places[name];rig.object3D.position.set(x,0,z);rig.object3D.updateMatrixWorld(true);
  state.history.length=0;say({tide:'Spiral Court · play the ascending tide',garden:'Stillwater Garden · touch the stones',gong:'Echo Court · explore the gong surface'}[name]);
 }
-function gongHit(x,y,velocity=.6){
- const r=clamp(Math.hypot(x,y)/.67,0,1),angle=Math.atan2(y,x);
- const ratios=[1,1.38,1.83,2.42,3.12,4.19,5.63,7.18,9.4,12.2];
- const modes=ratios.map((ratio,j)=>({ratio,amp:Math.max(.018,(.62/(1+j*.48))*(j===0?1.45-r:.24+r*.86)*(j===0?1:.55+.45*Math.abs(Math.cos((j%5+1)*angle+r*j*1.7)))),decay:Math.max(.7,7-j*.56)}));
- audio.unlock().then(ok=>{if(ok){gongVoices=gongVoices.filter(v=>audio.voices.has(v));const voice=audio.modal({frequency:77,modes,velocity,position:r,pan:.1,duration:7});if(voice)gongVoices.push(voice);}}).catch(()=>say('Sound unavailable.'));
- if(!state.quiet&&gongGlow){gongGlow.setAttribute('material','emissiveIntensity',.8);clearTimeout(gongGlow._fade);gongGlow._fade=setTimeout(()=>gongGlow.setAttribute('material','emissiveIntensity',.13),1100);}
- say(r<.25?'Echo · deep core':r<.7?'Echo · harmonic field':'Echo · bright outer rim');
+// Continuous modal bank: strikes add energy to shared modes rather than launching independent recordings.
+const gong={
+ ratios:[1,1.37,1.82,2.39,2.96,3.71,4.53,5.74,7.07,8.82,10.9,13.3],
+ energy:new Float32Array(12),nodes:[],last:0,markerTime:0,
+ ensure(){
+  if(this.nodes.length||!audio.ctx)return;
+  const c=audio.ctx;
+  this.nodes=this.ratios.map((ratio,j)=>{
+   const o=c.createOscillator(),g=c.createGain();
+   o.frequency.value=72*ratio;g.gain.value=0;o.connect(g).connect(audio.master);o.start();
+   return {o,g};
+  });
+ },
+ excite(x,y,v,kind='strike'){
+  const r=clamp(Math.hypot(x,y)/.72,0,1),a=Math.atan2(y,x);
+  const speed=clamp(v,.08,1),rub=kind==='rub';
+  for(let j=0;j<this.energy.length;j++){
+   const shape=j===0?1.1-r*.79:Math.abs(Math.cos((j%4+1)*a))*Math.abs(Math.sin((j%3+1)*r*Math.PI+.3*j));
+   const band=j===0?.78:(.12+.68*r+.25*speed)/(1+j*.21);
+   const added=shape*band*(rub?.10:Math.pow(speed,.8))*(j>4?(.35+.65*speed):1);
+   this.energy[j]=clamp(this.energy[j]+added,0,1.35);
+  }
+  this.markerTime=performance.now();
+  if(gongMarker){gongMarker.position.set(x,y,.084);gongMarker.visible=!state.quiet;}
+  if(!rub)say(r<.26?'Echo · deep center':r<.73?'Echo · shimmering harmonics':'Echo · bright rim');
+ },
+ damp(amount=1){for(let j=0;j<this.energy.length;j++)this.energy[j]*=1-clamp(amount,0,1);},
+ tick(now){
+  const dt=this.last?clamp((now-this.last)/1000,0,.1):0;this.last=now;
+  let total=0;
+  for(let j=0;j<this.energy.length;j++){
+   const e=this.energy[j];this.energy[j]=e*Math.exp(-dt*(.48+j*.16));
+   if(j<7&&e>.23)this.energy[j+1]=Math.min(1.35,this.energy[j+1]+e*dt*.065);
+   total+=this.energy[j];
+  }
+  if(audio.ctx?.state==='running'&&this.nodes.length){
+   const c=audio.ctx,t=c.currentTime;
+   this.nodes.forEach(({o,g},j)=>{
+    const e=this.energy[j];g.gain.setTargetAtTime(e*.11/(1+j*.10)/(1+total*.20),t,.045);
+    o.frequency.setTargetAtTime(72*this.ratios[j]*(1+Math.min(.013,e*.009)*(j%2?1:-1)),t,.12);
+   });
+  }
+  const active=total>.015&&!state.quiet;
+  for(let j=0;j<gongLines.length;j++){
+   const line=gongLines[j],e=this.energy[j%12];line.visible=active&&e>.025;
+   if(line.visible){line.material.opacity=Math.min(.55,e*.4);const pos=line.geometry.attributes.position;
+    for(let k=0;k<pos.count;k++){const a=k/pos.count*Math.PI*2,r=gongRings[j]*(1+.012*e*Math.sin(a*(j%5+2)+now*.006));pos.setXYZ(k,r*Math.cos(a),r*Math.sin(a),.065+.006*Math.sin(a*4+now*.005));}pos.needsUpdate=true;
+   }
+  }
+  if(gongMarker){gongMarker.visible=active&&now-this.markerTime<500;gongMarker.material.opacity=Math.max(0,.65*(1-(now-this.markerTime)/500));}
+  if(gongMaterial)gongMaterial.emissiveIntensity=state.quiet?.025:Math.min(.14,.025+total*.025);
+ }
+};
+function gongHit(x,y,velocity=.6,kind='strike'){
+ gong.excite(x,y,velocity,kind);
+ audio.unlock().then(ok=>{if(ok)gong.ensure();}).catch(()=>say('Sound unavailable.'));
 }
-function damp(){gongVoices.forEach(v=>v.stop());gongVoices=[];say('Echo · damped');}
+function damp(){gong.damp();say('Echo · silence');}
+function makeBronze(){
+ const canvas=document.createElement('canvas');canvas.width=512;canvas.height=256;const c=canvas.getContext('2d');
+ let seed=12345;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ // Lathe UV: circumferential machining, warm hammered bronze, darker rolled rim.
+ const image=c.createImageData(512,256);
+ for(let y=0;y<256;y++)for(let x=0;x<512;x++){const i=(y*512+x)*4,v=y/255;
+  const band=9*Math.sin(v*190)+5*Math.sin(v*520),hammer=8*Math.sin(x*.09+v*60)*Math.cos(v*140-x*.024),noise=(rnd()-.5)*18;
+  const patina=18*Math.exp(-Math.pow((v-.44)/.16,2));const dark=27*Math.exp(-Math.pow((v-.5)/.055,2));const b=band+hammer+noise-dark;
+  image.data[i]=clamp(156+b-patina,0,255);image.data[i+1]=clamp(113+b+patina*.3,0,255);image.data[i+2]=clamp(65+b+patina*.7,0,255);image.data[i+3]=255;
+ }
+ c.putImageData(image,0,0);const tex=new T.CanvasTexture(canvas);tex.colorSpace=T.SRGBColorSpace;return tex;
+}
 function strike(i,velocity=.55,position=.4){
  if(!positions[i])return;
  const now=performance.now();if(now-state.lastStrike[i]<160)return;state.lastStrike[i]=now;
@@ -146,28 +207,52 @@ AFRAME.registerComponent('tide-lab',{
  entity(world,'a-cylinder',{position:'-4.1 .145 -.9',radius:1.16,height:.018,material:'color:#296b68;metalness:.65;roughness:.3',segmentsRadial:48});
  for(let j=0;j<7;j++){
   const a=j*Math.PI*2/7,x=-4.1+Math.sin(a)*.84,z=-.9+Math.cos(a)*.84;
-  const e=entity(world,'a-icosahedron',{position:x+' .34 '+z,radius:.15,detail:1,class:'playable',material:'color:#4f716a;emissive:#2bb8a0;emissiveIntensity:.12;roughness:.7'});
+  const e=entity(world,'a-icosahedron',{position:x+' .34 '+z,radius:.15,detail:1,class:'playable hand-select',material:'color:#4f716a;emissive:#2bb8a0;emissiveIntensity:.12;roughness:.7'});
   plantLights.push(e);e.addEventListener('click',()=>{audio.unlock().then(ok=>{if(ok)audio.modal({frequency:notes[j],modes:[{ratio:1,amp:.7,decay:2.8},{ratio:2.01,amp:.14,decay:1.9}],velocity:.35,duration:3});}).catch(()=>{});e.setAttribute('material','emissiveIntensity',.65);say('Stillwater · a stone awakens');});
   const treeX=-4.1+Math.sin(a)*1.43,treeZ=-.9+Math.cos(a)*1.43;
   entity(world,'a-cylinder',{position:treeX+' .57 '+treeZ,radius:.045,height:1.12,color:'#4b4e3b'});
   entity(world,'a-sphere',{position:treeX+' 1.12 '+treeZ,radius:.27,scale:'1 1.4 1',material:'color:#587b5d;roughness:1',segmentsWidth:8,segmentsHeight:6});
  }
- // Echo Court: playable first gong surface, with continuous radial/angular strike variation.
- entity(world,'a-torus',{position:'4.1 1.30 -1.20',radius:.79,radiusTubular:.038,segmentsRadial:10,segmentsTubular:56,material:'color:#554e40;metalness:.5;roughness:.5'});
- gongFace=entity(world,'a-cylinder',{position:'4.1 1.30 -1.20',rotation:'90 0 0',radius:.67,height:.058,segmentsRadial:64,class:'playable',material:'color:#807356;metalness:.8;roughness:.38;emissive:#39351b;emissiveIntensity:.13'});
- gongGlow=gongFace;
- gongFace.addEventListener('click',e=>{const p=e.detail?.intersection?.point;if(p){gongHit(p.x-4.1,p.y-1.30,.62);}else gongHit(0,0,.6);});
- for(const r of [.17,.34,.51,.64])entity(world,'a-torus',{position:'4.1 1.30 -1.165',radius:r,radiusTubular:.004,segmentsRadial:6,segmentsTubular:48,material:'shader:flat;color:#7b9d8a'});
- entity(world,'a-sphere',{position:'4.1 1.30 -1.16',radius:.12,scale:'1 1 .22',material:'color:#79715b;metalness:.8;roughness:.4'});
- const mute=entity(world,'a-box',{position:'4.94 1.02 -.85',width:.24,height:.12,depth:.13,color:'#345451',class:'playable'});mute.addEventListener('click',damp);
- entity(world,'a-text',{position:'4.94 1.13 -.85',value:'DAMP',align:'center',width:.75,color:'#c5e5d9'});
+ // Echo Court: a shaped cast-bronze gong suspended in a timber frame.
+ const gx=4.1,gy=1.30,gz=-1.20;
+ for(const dx of [-.95,.95]){
+  entity(world,'a-box',{position:(gx+dx)+' 1.14 '+gz,width:.15,height:2.28,depth:.19,material:'src:url('+wood+');color:#65513c;roughness:.9'});
+  entity(world,'a-box',{position:(gx+dx)+' .07 '+gz,width:.46,height:.14,depth:.62,material:'src:url('+stone+');color:#766c59'});
+  entity(world,'a-torus',{position:(gx+dx)+' 1.93 '+(gz+.105),radius:.045,radiusTubular:.009,material:'color:#ae9160;metalness:.55;roughness:.5'});
+ }
+ entity(world,'a-box',{position:gx+' 2.29 '+gz,width:2.18,height:.19,depth:.25,material:'src:url('+wood+');color:#64503b;roughness:.9'});
+ for(const dx of [-.43,.43]){
+  const from=new T.Vector3(gx+dx,2.20,gz),to=new T.Vector3(gx+dx,1.86,gz),mid=from.clone().add(to).multiplyScalar(.5);
+  const rope=new T.Mesh(new T.CylinderGeometry(.012,.012,from.distanceTo(to),8),new T.MeshStandardMaterial({color:0x47382b,roughness:1}));
+  rope.position.copy(mid);world.object3D.add(rope);
+ }
+ gongFace=entity(world,'a-entity',{position:gx+' '+gy+' '+gz,class:'playable'});
+ const profile=[[0,-.044],[.10,-.05],[.28,-.048],[.53,-.05],[.69,-.075],[.73,-.06],[.745,-.027],[.745,.012],[.727,.035],[.69,.043],[.54,.028],[.36,.024],[.20,.037],[.12,.058],[.065,.076],[0,.081]].map(p=>new T.Vector2(...p));
+ const geom=new T.LatheGeometry(profile,96);geom.rotateX(Math.PI/2);
+ gongMaterial=new T.MeshStandardMaterial({map:makeBronze(),color:0xffffff,metalness:.52,roughness:.44,emissive:0x88683b,emissiveIntensity:.025,side:T.DoubleSide});
+ gongMesh=new T.Mesh(geom,gongMaterial);gongFace.setObject3D('mesh',gongMesh);
+ // Thin subdued machining rings and temporary modal patterns, not permanent neon decoration.
+ for(const r of [.20,.34,.48,.60,.69]){
+  const pts=Array.from({length:96},(_,i)=>{const a=i*Math.PI*2/96;return new T.Vector3(r*Math.cos(a),r*Math.sin(a),.047);});
+  const ring=new T.LineLoop(new T.BufferGeometry().setFromPoints(pts),new T.LineBasicMaterial({color:0x5c482c,transparent:true,opacity:.38}));gongFace.object3D.add(ring);
+ }
+ for(let j=0;j<8;j++){
+  const r=.15+j*.076;gongRings.push(r);
+  const pts=Array.from({length:64},(_,i)=>{const a=i*Math.PI*2/64;return new T.Vector3(r*Math.cos(a),r*Math.sin(a),.065);});
+  const line=new T.LineLoop(new T.BufferGeometry().setFromPoints(pts),new T.LineBasicMaterial({color:0xc9e2c8,transparent:true,opacity:0,depthWrite:false}));line.visible=false;gongFace.object3D.add(line);gongLines.push(line);
+ }
+ gongMarker=new T.Mesh(new T.RingGeometry(.017,.024,24),new T.MeshBasicMaterial({color:0xf4d49e,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide}));gongMarker.visible=false;gongFace.object3D.add(gongMarker);
+ gongFace.addEventListener('click',e=>{const p=e.detail?.intersection?.point;if(p){const q=gongFace.object3D.worldToLocal(p.clone());gongHit(q.x,q.y,.62);}else gongHit(0,0,.6);});
+ const mute=entity(world,'a-box',{position:'5.04 .94 -.82',width:.24,height:.12,depth:.13,color:'#345451',class:'playable hand-select'});mute.addEventListener('click',damp);
+ entity(world,'a-text',{position:'5.04 1.05 -.82',value:'DAMP',align:'center',width:.75,color:'#c5e5d9'});
+ entity(world,'a-text',{position:'4.1 .38 -1.1',value:'Tap / sweep / rest your palm',align:'center',width:2.1,color:'#d3ded2'});
  // Station plaques: fixed viewpoints, explicit click/trigger; no automatic locomotion.
  for(const [name,x] of Object.entries({garden:-.76,tide:0,gong:.76})){
   for(const origin of [-4.1,0,4.1]){
    const px=origin+x;
-   const b=entity(world,'a-box',{position:px+' 1.68 -2.46',width:.67,height:.18,depth:.06,material:'color:#294a46;emissive:#15352e;emissiveIntensity:.2',class:'playable'});
+   const b=entity(world,'a-box',{position:px+' 2.12 -1.95',width:.67,height:.18,depth:.06,material:'color:#294a46;emissive:#15352e;emissiveIntensity:.2',class:'playable hand-select'});
    b.addEventListener('click',()=>go(name));
-   entity(world,'a-text',{position:px+' 1.68 -2.415',value:{garden:'GARDEN',tide:'TIDE',gong:'ECHO'}[name],align:'center',width:1.65,color:'#e3f2e9'});
+   entity(world,'a-text',{position:px+' 2.12 -1.91',value:{garden:'GARDEN',tide:'TIDE',gong:'ECHO'}[name],align:'center',width:1.65,color:'#e3f2e9'});
   }
  }
  for(let j=0;j<36;j++){const mesh=new T.Mesh(new T.SphereGeometry(.014,6,5),new T.MeshBasicMaterial({color:0x64e8dc}));mesh.visible=false;world.object3D.add(mesh);drops.push({mesh,active:false});}
@@ -191,35 +276,90 @@ AFRAME.registerComponent('tide-lab',{
   entity(root,'a-text',{value:labels[i],position:'0 .12 0',align:'center',width:.65,color:colors[i%4]});
  }
  core=entity(world,'a-icosahedron',{position:'0 .62 -1.07',radius:.115,detail:1,material:'color:#1a6b69;emissive:#33dbbb;emissiveIntensity:.25;metalness:.5;roughness:.25'});
- plaque=entity(world,'a-entity',{position:'0 1.92 -2.46',text:'value:Spiral Court | Fractured Tide;align:center;width:2.4;color:#d7f6ec;wrapCount:36'});
+ plaque=entity(world,'a-entity',{position:'0 2.38 -2.46',text:'value:Spiral Court | Fractured Tide;align:center;width:2.4;color:#d7f6ec;wrapCount:36'});
  },
  tick(){
- if(!poolMaterial)return;const now=performance.now()/1000;poolMaterial.uniforms.time.value=now;
+ gong.tick(performance.now());if(!poolMaterial)return;const now=performance.now()/1000;poolMaterial.uniforms.time.value=now;
  for(const d of drops){if(!d.active)continue;const age=now-d.t;const y=d.y-.06-1.65*age*age;if(state.quiet||y<.14){d.active=false;d.mesh.visible=false;}else d.mesh.position.set(d.x,y,d.z);}
  
  for(let i=0;i<8;i++){const w=waves[i];poolMaterial.uniforms.sources.value[i].set(w?w.x:0,w?-(w.z+.7):0,w?w.t:-100,w?w.a:0);}
  }
 });
-AFRAME.registerComponent('tide-touch',{
+// The rig is the single XR reference-space -> scene transform. Render and hit-test the
+// same native joint samples. No A-Frame hand model or wrist reparenting in parallel.
+const joints=['wrist','thumb-metacarpal','thumb-phalanx-proximal','thumb-phalanx-distal','thumb-tip',
+ ...['index','middle','ring','pinky'].flatMap(f=>['metacarpal','phalanx-proximal','phalanx-intermediate','phalanx-distal','tip'].map(n=>f+'-finger-'+n))];
+const parents=[0,0,1,2,3,0,5,6,7,8,0,10,11,12,13,0,15,16,17,18,0,20,21,22,23];
+AFRAME.registerComponent('court-hand',{
  schema:{hand:{default:'left'}},
- init(){this.previous=null;this.inside=new Set();this.last=0;this.point=new T.Vector3();},
+ init(){
+  this.previous=null;this.inside=new Set();this.last=0;this.point=new T.Vector3();
+  this.joints=joints.map(()=>new T.Vector3());this.valid=new Array(25).fill(false);
+  this.mat=new T.Matrix4();this.q=new T.Quaternion();this.scale=new T.Vector3();
+  this.root=new T.Group();this.root.visible=false;this.el.object3D.add(this.root);
+  this.dots=new T.InstancedMesh(new T.SphereGeometry(1,8,5),new T.MeshBasicMaterial({color:0xb5e8d9}),25);
+  this.dots.instanceMatrix.setUsage(T.DynamicDrawUsage);this.dots.frustumCulled=false;this.root.add(this.dots);
+  const geo=new T.BufferGeometry();this.lines=new T.BufferAttribute(new Float32Array(24*6),3);geo.setAttribute('position',this.lines);this.lines.setUsage(T.DynamicDrawUsage);
+  const line=new T.LineSegments(geo,new T.LineBasicMaterial({color:0x80b8ad}));line.frustumCulled=false;this.root.add(line);
+  this.ray=new T.Raycaster();this.ray.far=5;this.pinch=false;this.gongContact=false;this.palmSince=0;this.lastRub=0;
+ },
+ reset(){this.root.visible=false;this.previous=null;this.inside.clear();this.pinch=false;this.gongContact=false;this.palmSince=0;this.lastRub=0;},
  tick(t){
- const xr=this.el.sceneEl.renderer?.xr,session=xr?.getSession?.();
- const controller=Array.from(session?.inputSources||[]).find(s=>s.handedness===this.data.hand&&s.hand);
- if(!controller?.hand||!this.el.sceneEl.is('vr-mode')){this.previous=null;this.inside.clear();return;}
- // Read the native joint pose in the same floor reference space as the stationary world.
- const frame=xr?.getFrame?.(),space=xr?.getReferenceSpace?.();
- const joint=controller.hand.get('index-finger-tip');const pose=joint&&frame&&space?frame.getJointPose(joint,space):null;
- if(!pose){this.previous=null;this.inside.clear();return;}
- const p=pose.transform.position;this.point.set(p.x,p.y,p.z);$('rig').object3D.localToWorld(this.point);if(this.station!==station){this.previous=null;this.inside.clear();this.station=station;}
- const dt=clamp((t-this.last)/1000,.008,.08);const speed=this.previous?this.point.distanceTo(this.previous)/dt:0;this.last=t;
- for(let i=0;i<positions.length;i++){const local=bars[i].parentElement.object3D.worldToLocal(this.point.clone()),dx=local.x,dy=local.y,dz=local.z;
- const hit=Math.abs(dx)<.065&&Math.abs(dy)<.07&&Math.abs(dz)<(.125-i*.0025);
- if(hit&&!this.inside.has(i)&&this.previous)strike(i,clamp(.24+speed*.26,.25,.85),clamp(Math.abs(dz)/.135,0,1));
- if(hit)this.inside.add(i);else this.inside.delete(i);
- }
- if(!this.previous)this.previous=new T.Vector3();this.previous.copy(this.point);
- }
+  const scene=this.el.sceneEl,xr=scene.renderer?.xr,session=xr?.getSession?.();
+  const source=Array.from(session?.inputSources||[]).find(s=>s.handedness===this.data.hand&&s.hand);
+  const frame=xr?.getFrame?.()||scene.frame,space=xr?.getReferenceSpace?.();
+  if(!scene.is('vr-mode')||!source||!frame||!space){this.reset();return;}
+  for(let i=0;i<25;i++){
+   const joint=source.hand.get(joints[i]);let pose=null;try{pose=joint&&frame.getJointPose(joint,space);}catch(e){}
+   this.valid[i]=!!pose;
+   if(pose){const p=pose.transform.position;this.joints[i].set(p.x,p.y,p.z);}
+   this.scale.setScalar(pose?clamp(pose.radius||.008,.004,.013):0);
+   this.dots.setMatrixAt(i,this.mat.compose(this.joints[i],this.q,this.scale));
+  }
+  if(!this.valid[0]||!this.valid[9]){this.reset();return;}
+  this.root.visible=true;this.dots.instanceMatrix.needsUpdate=true;
+  for(let i=1;i<25;i++){const a=this.joints[parents[i]],b=this.valid[i]&&this.valid[parents[i]]?this.joints[i]:a;this.lines.setXYZ((i-1)*2,a.x,a.y,a.z);this.lines.setXYZ((i-1)*2+1,b.x,b.y,b.z);}
+  this.lines.needsUpdate=true;
+  const rig=$('rig').object3D;rig.updateWorldMatrix(true,false);
+  // Positions in the hand mesh stay local to rig; only the hit-test point is transformed.
+  this.point.copy(this.joints[9]);rig.localToWorld(this.point);
+  const changed=this.station!==station;this.station=station;
+  const prev=this.previous,dt=clamp((t-this.last)/1000,.008,.08);
+  const speed=prev?this.point.distanceTo(prev)/dt:0;
+  const armed=!!prev&&!changed&&performance.now()-stationChanged>350&&speed<4;
+  if(changed){this.inside.clear();this.gongContact=false;this.palmSince=0;this.pinch=false;}
+  if(station==='tide')for(let i=0;i<bars.length;i++){
+   const local=bars[i].parentElement.object3D.worldToLocal(this.point.clone());
+   const hit=Math.abs(local.x)<.065&&Math.abs(local.y)<.07&&Math.abs(local.z)<(.125-i*.0025);
+   if(hit&&!this.inside.has(i)&&armed&&speed>.055)strike(i,clamp(.24+speed*.26,.25,.85),clamp(Math.abs(local.z)/.135,0,1));
+   if(hit)this.inside.add(i);else this.inside.delete(i);
+  }
+  if(station==='gong'&&gongFace){
+   const q=gongFace.object3D.worldToLocal(this.point.clone());
+   const radius=Math.hypot(q.x,q.y),contact=radius<.73&&q.z>-.015&&q.z<.115;
+   const prior=prev?gongFace.object3D.worldToLocal(prev.clone()):q;
+   const normalSpeed=(prior.z-q.z)/dt,tangent=Math.hypot(q.x-prior.x,q.y-prior.y)/dt;
+   if(contact&&!this.gongContact&&armed&&normalSpeed>.055)gongHit(q.x,q.y,clamp(.25+normalSpeed*.4,.24,.95));
+   if(contact&&this.gongContact&&armed&&tangent>.15&&Math.abs(normalSpeed)<.45&&t-this.lastRub>95){gongHit(q.x,q.y,clamp(tangent*.35,.18,.65),'rub');this.lastRub=t;}
+   this.gongContact=contact;
+   if(this.valid[11]){
+    const palm=this.joints[0].clone().lerp(this.joints[11],.65);rig.localToWorld(palm);gongFace.object3D.worldToLocal(palm);
+    const onPalm=Math.hypot(palm.x,palm.y)<.67&&palm.z>-.02&&palm.z<.105&&speed<.20;
+    if(onPalm&&armed){if(!this.palmSince)this.palmSince=t;if(t-this.palmSince>380)gong.damp(Math.min(.85,dt*12));}else this.palmSince=0;
+   }
+  }
+  // Pinch only navigates or selects stones/damp. Instrument contact remains direct.
+  const pinched=this.valid[4]&&this.joints[4].distanceTo(this.joints[9])<(this.pinch?.032:.022);
+  if(pinched&&!this.pinch&&armed){
+   let pose;try{pose=frame.getPose(source.targetRaySpace,space);}catch(e){}
+   if(pose){const p=pose.transform.position,o=pose.transform.orientation,origin=new T.Vector3(p.x,p.y,p.z),dir=new T.Vector3(0,0,-1).applyQuaternion(new T.Quaternion(o.x,o.y,o.z,o.w));rig.localToWorld(origin);dir.transformDirection(rig.matrixWorld);this.ray.set(origin,dir);
+    const targets=Array.from(document.querySelectorAll('.hand-select')).map(e=>e.getObject3D('mesh')).filter(Boolean);
+    const hit=this.ray.intersectObjects(targets,true)[0];if(hit){let obj=hit.object;while(obj&&!obj.el)obj=obj.parent;obj?.el?.emit('click',{intersection:hit},false);}
+   }
+  }
+  this.pinch=pinched;this.last=t;if(!this.previous)this.previous=new T.Vector3();this.previous.copy(this.point);
+ },
+ remove(){this.el.object3D.remove(this.root);this.dots.geometry.dispose();this.dots.material.dispose();}
 });
 document.addEventListener('DOMContentLoaded',()=>{
  updateFound();
@@ -248,9 +388,9 @@ document.addEventListener('DOMContentLoaded',()=>{
 <a-entity id="rig"><a-camera position="0 1.6 0" wasd-controls="enabled:false" cursor="rayOrigin:mouse" raycaster="objects:.playable"></a-camera>
 <a-entity laser-controls="hand:left" raycaster="objects:.playable;far:5"></a-entity>
 <a-entity laser-controls="hand:right" raycaster="objects:.playable;far:5"></a-entity>
-<a-entity hand-tracking-controls="hand:left;modelStyle:dots" tide-touch="hand:left"></a-entity>
-<a-entity hand-tracking-controls="hand:right;modelStyle:dots" tide-touch="hand:right"></a-entity>
+<a-entity court-hand="hand:left"></a-entity>
+<a-entity court-hand="hand:right"></a-entity>
 </a-entity>
 </a-scene>
-<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SANCTUARY v0.3</small><h1>Spiral Court</h1><div id="body"><p>Three connected courts. Fifteen ascending tones. Sound becomes water.</p><nav><button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button></nav><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: select court plaques with controller rays, or try index-finger strikes on Tide. Gong and garden use ray clicks for now. Stay stationary in a clear play area.</p></div></main>
+<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SANCTUARY v0.3.1</small><h1>Spiral Court</h1><div id="body"><p>Three connected courts. Fifteen ascending tones. Sound becomes water.</p><nav><button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button></nav><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: use controller rays or point and pinch court plaques. Touch Tide or the gong with your index finger; sweep the gong for friction tones and rest your palm to damp. Garden stones use ray or pinch. Stay stationary in a clear play area.</p></div></main>
 </body></html>
