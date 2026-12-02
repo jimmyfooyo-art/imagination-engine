@@ -4,9 +4,9 @@
 const T=AFRAME.THREE,V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z),clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const CENTER=V(4.75,.94,3.75), SIDES=['left','right'];
 // Power explicitly changes equilibrium height AND field acceleration, not two opposing springs.
-const POWER=[{height:1.045,force:3.2,radius:.26},{height:1.23,force:6.5,radius:.35},{height:1.48,force:11,radius:.43}];
+const POWER=[{height:.99,force:0,radius:.26},{height:1.23,force:6.5,radius:.35},{height:1.48,force:11,radius:.43}];
 const SWEEP=4*Math.PI/3;
-const dialAngle=v=>(.5-clamp(v,0,1))*SWEEP;
+const dialAngle=(v,sweep=SWEEP)=>(.5-clamp(v,0,1))*sweep;
 const wrapAngle=d=>Math.atan2(Math.sin(d),Math.cos(d));
 function settingsAt(value){
  const v=clamp(value,0,1)*2,i=Math.min(1,Math.floor(v)),t=v-i,a=POWER[i],b=POWER[i+1];
@@ -60,10 +60,10 @@ AFRAME.registerComponent('levitation-lab',{
   const markerMat=new T.MeshBasicMaterial({color:0xc7eee1});
   const defs=[{id:'field',title:'FIELD',low:'OFF',high:'ON',value:1},{id:'polarity',title:'POLARITY',low:'-',high:'+',value:1},{id:'power',title:'POWER',low:'0',high:'100',value:.5}];
   defs.forEach((d,i)=>{
-   const p=V(CENTER.x+(i-1)*.205,.997,4.32),g=new T.Group();g.position.copy(p);this.root.add(g);
+   const sweep=d.id==='power'?SWEEP:2*Math.PI/3,p=V(CENTER.x+(i-1)*.205,.997,4.32),g=new T.Group();g.position.copy(p);this.root.add(g);
    add(new T.TorusGeometry(.067,.005,8,40),trim,V(p.x,p.y,4.297));
    for(let j=0;j<=12;j++){
-    const angle=dialAngle(j/12),r=.075,x=-Math.sin(angle)*r,y=Math.cos(angle)*r;
+    const angle=dialAngle(j/12,sweep),r=.075,x=-Math.sin(angle)*r,y=Math.cos(angle)*r;
     const m=add(new T.BoxGeometry(.003,j%3===0?.011:.006,.004),markerMat,V(p.x+x,p.y+y,4.302));m.rotation.z=angle;
    }
    const cap=add(new T.CylinderGeometry(.052,.057,.046,32),faceMat,V(),g);cap.rotation.x=Math.PI/2;
@@ -71,7 +71,7 @@ AFRAME.registerComponent('levitation-lab',{
    add(new T.BoxGeometry(.007,.033,.005),markerMat,V(0,.028,.026),g);
    const indicator=add(new T.TorusGeometry(.061,.003,6,36),new T.MeshBasicMaterial({color:0x5e8a7e}),V(p.x,p.y,4.304));
    label(d.title,p.x,.911,4.303,.57);label(d.low,p.x-.072,.942,4.303,.40);label(d.high,p.x+.072,.942,4.303,.40);
-   this.dials.push({...d,p,g,indicator,owner:null});
+   this.dials.push({...d,p,g,indicator,sweep,owner:null});
   });
   const e=document.createElement('a-box');e.setAttribute('position',CENTER.x+' .80 4.26');e.setAttribute('width',.20);e.setAttribute('height',.062);e.setAttribute('depth',.045);e.setAttribute('material','color:#294a46');e.setAttribute('class','playable hand-select');e.addEventListener('click',()=>this.reset());this.el.appendChild(e);label('RESET',CENTER.x,.80,4.291,.55);
   this.describe();
@@ -79,8 +79,8 @@ AFRAME.registerComponent('levitation-lab',{
  describe(){
   const pct=Math.round(this.power*100),key=(this.field?'ON':'OFF')+'  |  '+(this.polarity>0?'+ ATTRACT':'- REPEL')+'  |  '+pct+'%';
   if(key!==this.readoutKey){this.readoutKey=key;this.status.setAttribute('value',key);this.readout.setAttribute('value',(this.field?'ON':'OFF')+'     '+(this.polarity>0?'+':'-')+'     '+pct+'%');}
-  for(const ring of this.fieldRings){ring.material.color.setHex(this.polarity>0?0x68cabc:0xdb9b65);ring.material.emissive.setHex(this.polarity>0?0x287e70:0x9c4d16);ring.material.emissiveIntensity=this.field?.15+1.35*this.power:0;}
-  for(const d of this.dials){if(!d.owner)d.value=d.id==='field'?(this.field?1:0):d.id==='polarity'?(this.polarity>0?1:0):this.power;d.g.rotation.z=dialAngle(d.value);d.indicator.material.color.setHex(d.owner?0xd4f8df:0x5e8a7e);}
+  for(const ring of this.fieldRings){ring.material.color.setHex(this.polarity>0?0x68cabc:0xdb9b65);ring.material.emissive.setHex(this.polarity>0?0x287e70:0x9c4d16);ring.material.emissiveIntensity=this.field?1.5*this.power:0;}
+  for(const d of this.dials){if(!d.owner)d.value=d.id==='field'?(this.field?1:0):d.id==='polarity'?(this.polarity>0?1:0):this.power;d.g.rotation.z=dialAngle(d.value,d.sweep);d.indicator.material.color.setHex(d.owner?0xd4f8df:0x5e8a7e);}
  },
  dialNear(p){return this.dials.find(d=>Math.hypot(p.x-d.p.x,p.y-d.p.y)<.078&&Math.abs(p.z-d.p.z)<.085);},
  dialInput(h,p,hand,rig){
@@ -95,7 +95,7 @@ AFRAME.registerComponent('levitation-lab',{
  updateDial(h,p,hand,rig){
   const angle=this.dialInput(h,p,hand,rig);
   if(angle===null){h.lastAngle=null;return;}
-  if(h.lastAngle!==null){const turn=wrapAngle(angle-h.lastAngle);if(Math.abs(turn)<.75){const d=h.dial;d.value=clamp(d.value-turn/SWEEP,0,1);
+  if(h.lastAngle!==null){const turn=wrapAngle(angle-h.lastAngle);if(Math.abs(turn)<.75){const d=h.dial;d.value=clamp(d.value-turn/d.sweep,0,1);
    if(d.id==='power')this.power=d.value;
    else if(d.id==='field'){if(d.value>.60)this.field=true;else if(d.value<.40)this.field=false;}
    else {if(d.value>.60)this.polarity=1;else if(d.value<.40)this.polarity=-1;}
@@ -125,7 +125,7 @@ AFRAME.registerComponent('levitation-lab',{
    const settings=settingsAt(this.power);
    const forces=this.items.map((o,i)=>{
     if(o.owner)return V();
-    if(!this.field)return V(-o.velocity.x*4,-9.81-o.velocity.y*3,-o.velocity.z*4);
+    if(!this.field||this.power<.005)return V(-o.velocity.x*4,-9.81-o.velocity.y*3,-o.velocity.z*4);
     const target=fieldTarget(i,this.items.length,this.polarity,this.power);
     const goal=V(CENTER.x+target.x,target.y,CENTER.z+target.z);
     const f=goal.sub(o.position).multiplyScalar(14);
@@ -139,7 +139,7 @@ AFRAME.registerComponent('levitation-lab',{
     return f;
    });
    // Pair force has an independent strength and cannot be cancelled by scaling the trap.
-   if(this.field)for(let i=0;i<this.items.length;i++)for(let j=i+1;j<this.items.length;j++){
+   if(this.field&&this.power>=.005)for(let i=0;i<this.items.length;i++)for(let j=i+1;j<this.items.length;j++){
     const a=this.items[i],b=this.items[j],dir=b.position.clone().sub(a.position),dist=dir.length();if(dist<.001||dist>.95)continue;dir.multiplyScalar(1/dist);
     const mag=this.polarity*settings.force*.22*(1-dist/.95);
     if(!a.owner)forces[i].addScaledVector(dir,mag);if(!b.owner)forces[j].addScaledVector(dir,-mag);
@@ -157,7 +157,7 @@ AFRAME.registerComponent('levitation-lab',{
     const approach=b.velocity.clone().sub(a.velocity).dot(dir);if(approach<0){a.velocity.addScaledVector(dir,approach*wa);b.velocity.addScaledVector(dir,-approach*wb);}
    }
   }
-  for(const o of this.items){o.m.position.lerp(o.position,1-Math.exp(-dt*30));if(this.field&&!o.owner&&!window.WatersmithWorld?.quiet())o.m.rotation.y+=dt*.32;}
+  for(const o of this.items){o.m.position.lerp(o.position,1-Math.exp(-dt*30));if(this.field&&this.power>=.005&&!o.owner&&!window.WatersmithWorld?.quiet())o.m.rotation.y+=dt*.32;}
  },
  remove(){this.el.object3D.remove(this.root);}
 });
