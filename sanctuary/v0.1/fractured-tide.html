@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1d3029">
+<title>Fractured Tide · Imagination Engine</title>
+<link rel="stylesheet" href="sanctuary.css">
+<script src="vendor/aframe-v1.7.1.min.js"></script>
+<script src="world.js"></script>
+<script src="interaction.js"></script>
+<script defer src="visit.js"></script>
+<script>
+(() => {
+ const T=AFRAME.THREE;
+ let audio,muted=false,quietEffects=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const unlock=()=>{
+   try { const C=window.AudioContext||window.webkitAudioContext;
+     if(!audio&&C)audio=new C();
+     if(audio?.state==='suspended')return audio.resume().catch(()=>{});
+   }catch(e){console.warn(e);}
+   return Promise.resolve();
+ };
+ ['pointerdown','keydown','click'].forEach(e=>document.addEventListener(e,unlock,true));
+ function tone(f){
+   if(muted||!audio)return;
+   if(audio.state!=='running'){unlock().then(()=>{if(audio?.state==='running'&&!muted)play(f);});return;}
+   play(f);
+ }
+ function play(f){
+   const t=audio.currentTime,g=audio.createGain(),lim=audio.createDynamicsCompressor();
+   g.gain.value=.09;g.connect(lim).connect(audio.destination);
+   for(const [ratio,amp,decay] of [[1,.82,.62],[3.01,.17,.18],[2.003,.12,1.05],[4.17,.05,.68],[1.006,.08,1.25]]){
+     const o=audio.createOscillator(),e=audio.createGain();
+     o.frequency.value=f*ratio;e.gain.setValueAtTime(.0001,t);
+     e.gain.exponentialRampToValueAtTime(amp,t+.008);
+     e.gain.exponentialRampToValueAtTime(.0001,t+decay);
+     o.connect(e).connect(g);o.start(t);o.stop(t+decay+.02);
+   }
+   setTimeout(()=>{g.disconnect();lim.disconnect();},1450);
+ }
+ let instrument;
+ AFRAME.registerComponent('fractured-tide',{
+  init(){
+   instrument=this;this.keys=[];this.hands=new Map();this.ripples=[];
+   const root=this.el.object3D;
+   const add=(tag,attrs)=>{const e=document.createElement(tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);this.el.appendChild(e);return e;};
+   const mesh=(geo,mat,x=0,y=0,z=0)=>{const m=new T.Mesh(geo,mat);m.position.set(x,y,z);root.add(m);return m;};
+   const tex=new T.TextureLoader().load('assets/wood_planks.jpg');tex.colorSpace=T.SRGBColorSpace;
+   const wood=new T.MeshStandardMaterial({color:0x292c2b,map:tex,roughness:.83});
+   const stone=new T.MeshStandardMaterial({color:0x404b48,roughness:.96,flatShading:true});
+   const glow=new T.MeshBasicMaterial({color:0x38bca7,transparent:true,opacity:.55});
+   const water=new T.MeshStandardMaterial({color:0x123e40,metalness:.25,roughness:.22,emissive:0x073732,emissiveIntensity:.35,side:T.DoubleSide});
+   const outline=(scale=1)=>{
+     const s=new T.Shape();
+     for(let i=0;i<=64;i++){
+       const a=i/64*Math.PI*2,r=1+.055*Math.sin(a*5)+.027*Math.cos(a*9);
+       const x=Math.cos(a)*.71*r*scale,z=Math.sin(a)*.39*r*scale;
+       if(i===0)s.moveTo(x,z);else s.lineTo(x,z);
+     }s.closePath();return s;
+   };
+   const basin=mesh(new T.ExtrudeGeometry(outline(1.05),{depth:.12,bevelEnabled:false}),stone,0,.12,0);basin.rotation.x=-Math.PI/2;
+   const surface=mesh(new T.ShapeGeometry(outline(.92),32),water,0,.247,0);surface.rotation.x=-Math.PI/2;
+   for(let i=0;i<26;i++){
+     const a=i/26*Math.PI*2,r=1+.055*Math.sin(a*5)+.027*Math.cos(a*9);
+     const rock=mesh(new T.DodecahedronGeometry(1,0),stone,Math.cos(a)*.71*r,.245,Math.sin(a)*.39*r);
+     rock.scale.set(.12+.028*Math.sin(i*6),.072+.02*Math.cos(i*3),.085);rock.rotation.y=i*1.7;
+   }
+   // Broken upright crescent, with a dark textured body and a thin teal inner edge.
+   for(const side of [-1,1]){
+     for(let j=0;j<4;j++){
+       const pts=[],edge=[];
+       for(let n=0;n<=8;n++){
+         const t=(j+n/8*.79)/4;
+         const x=side*(.57+.09*Math.sin(t*Math.PI)-.24*t*t), y=.48+t*1.04, z=-.25-.035*t;
+         pts.push(new T.Vector3(x,y,z));edge.push(new T.Vector3(x-side*.041,y,z+.046));
+       }
+       const curve=new T.CatmullRomCurve3(pts);
+       const fragment=mesh(new T.TubeGeometry(curve,12,.055-j*.005,7,false),wood);
+       mesh(new T.TubeGeometry(new T.CatmullRomCurve3(edge),12,.005,5,false),glow);
+     }
+   }
+   const freqs=[261.626,293.665,329.628,391.995,440,523.251,587.330,659.255];
+   freqs.forEach((freq,i)=>{
+     const x=(i-3.5)*.122,z=-.105+.15*Math.sin(i/7*Math.PI),y=.94+.045*Math.pow(Math.abs(i-3.5)/3.5,2),d=.30-i*.014;
+     const key=add('a-box',{class:'sanctuary-target',position:x+' '+y+' '+z,width:.107,height:.052,depth:d,material:'src:url(assets/wood_planks.jpg);color:#292c2b;roughness:0.8;emissive:#0a4940;emissiveIntensity:0.35'});
+     const k={el:key,x,y,z,d,freq,last:-1000,pulse:0};
+     const seamPoints=[[-.035,-.42],[-.008,-.18],[-.021,.02],[.016,.20],[.004,.42]].map(([a,b])=>new T.Vector3(x+a,y+.027,z+b*d));
+     const line=mesh(new T.TubeGeometry(new T.CatmullRomCurve3(seamPoints),12,.0019,4,false),new T.MeshBasicMaterial({color:0x3dbba5}));
+     k.line=line;
+     key.addEventListener('click',()=>{unlock();this.strike(k,performance.now());});
+     this.keys.push(k);
+   });
+   // Bounded pool: reusable rings, no physics simulation or full-scene reflections.
+   for(let i=0;i<24;i++){
+     const mat=new T.MeshBasicMaterial({color:0x70f2d2,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide});
+     const ring=mesh(new T.RingGeometry(.91,1,48),mat,0,.25,0);ring.rotation.x=-Math.PI/2;ring.visible=false;
+     this.ripples.push({ring,start:-10000});
+   }
+   this.point=new T.Vector3();this.local=new T.Vector3();
+   this.el.sceneEl.addEventListener('enter-vr',unlock);
+   this.el.sceneEl.addEventListener('exit-vr',()=>this.hands.clear());
+  },
+  strike(k,t){
+   if(t-k.last<95)return;k.last=t;k.pulse=t;tone(k.freq);
+   if(quietEffects){k.el.setAttribute('material','emissiveIntensity',.72);return;}
+   const slot=this.ripples.reduce((a,b)=>a.start<b.start?a:b);
+   slot.start=t;slot.ring.position.set(k.x*.72,.252,k.z*.35);slot.ring.visible=true;
+  },
+  tick(){
+   const t=performance.now();
+   for(const k of this.keys){
+     const age=t-k.pulse, v=k.pulse?Math.max(0,1-age/420):0;
+     const intensity=.35+v*(quietEffects?.37:1.35);
+     const mat=k.el.getObject3D('mesh')?.material;
+     if(mat)mat.emissiveIntensity=intensity;
+     k.line.material.color.setRGB(.16+v*.19,.53+v*.36,.47+v*.33);
+   }
+   for(const s of this.ripples){
+     const age=(t-s.start)/1300;
+     if(quietEffects||age>=1){s.ring.visible=false;continue;}
+     const r=.02+age*.22;s.ring.scale.set(r,r,1);s.ring.material.opacity=(1-age)*.75;
+   }
+   if(!this.el.sceneEl.is('vr-mode'))return;
+   for(const hand of this.el.sceneEl.querySelectorAll('[sanctuary-hand]')){
+     const tr=hand.components['hand-tracking-controls'],state=hand.components['sanctuary-hand'];
+     if(!tr?.hasPoses||!state?.jointsReady||!hand.components['tracked-controls']?.controller?.hand){this.hands.delete(hand);continue;}
+     const tip=tr.jointEls[9]?.object3D;if(!tip)continue;
+     tip.getWorldPosition(this.point);this.local.copy(this.point);this.el.object3D.worldToLocal(this.local);
+     const {x,y,z}=this.local,p=this.hands.get(hand);
+     const k=this.keys.find(k=>Math.abs(x-k.x)<.057&&Math.abs(z-k.z)<k.d/2+.01);
+     if(k&&p&&p.y>k.y+.035&&y<=k.y+.035&&y>k.y-.09&&Math.abs(p.x-x)<.14&&Math.abs(p.z-z)<.14)this.strike(k,t);
+     this.hands.set(hand,{x,y,z});
+   }
+  }
+ });
+ window.addEventListener('DOMContentLoaded',()=>{
+   const mute=document.getElementById('instrument-mute'),effects=document.getElementById('quiet-effects');
+   mute.onclick=()=>{unlock();muted=!muted;mute.textContent=muted?'Unmute instrument':'Mute instrument';mute.setAttribute('aria-pressed',String(muted));};
+   effects.checked=quietEffects;effects.onchange=()=>{quietEffects=effects.checked;};
+   document.addEventListener('keydown',e=>{
+     if(e.repeat||['INPUT','TEXTAREA','BUTTON'].includes(e.target.tagName))return;
+     const i=Number(e.key)-1;if(Number.isInteger(i)&&i>=0&&i<8&&instrument?.keys[i]){unlock();instrument.strike(instrument.keys[i],performance.now());}
+   });
+ });
+})();
+</script>
+</head>
+<body>
+<a-scene xr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false" webxr="referenceSpaceType:local-floor;optionalFeatures:hand-tracking, local-floor" renderer="antialias:true;colorManagement:true" background="color:#b9c6c9">
+  <a-sky src="assets/ocean-lookout.jpg" radius="140" segments-width="64" segments-height="32"></a-sky>
+  <a-entity light="type:hemisphere;color:#fff4d9;groundColor:#9b8b77;intensity:1.45"></a-entity>
+  <a-entity light="type:directional;color:#fff1d3;intensity:1.6" position="-4 8 -5"></a-entity>
+  <a-entity sanctuary-world></a-entity>
+  <a-entity position="0.63 0 -0.83" fractured-tide></a-entity>
+  <a-entity id="rig" sanctuary-interaction>
+    <a-camera position="0 1.55 0" wasd-controls="enabled:false" cursor="rayOrigin:mouse" raycaster="objects:.sanctuary-target"></a-camera>
+    <a-entity hand-tracking-grab-controls="hand:left" sanctuary-hand></a-entity>
+    <a-entity hand-tracking-grab-controls="hand:right" sanctuary-hand></a-entity>
+  </a-entity>
+</a-scene>
+<main id="interface">
+  <header><span>Imagination Engine</span><small>Artifact 001 &nbsp;/&nbsp; v0.1</small></header>
+  <section class="caption"><p>The Sanctuary at the Edge of the World</p><h1>Fractured Tide</h1>
+    <p id="station-name">Sheltered arrival</p>
+    <nav aria-label="Visit controls"><button id="settings" aria-controls="panel" aria-expanded="false">Visit controls</button><button id="enter" hidden>Enter VR</button></nav>
+    <small id="status" role="status">Preparing the refuge…</small>
+  </section>
+  <section id="panel" hidden aria-label="Visit controls">
+    <div class="panel-title"><h2>Visit controls</h2><button id="close" aria-label="Close visit controls">×</button></div>
+    <label><input type="checkbox" id="shelter" checked> Screen the cliff view</label>
+    <label><input type="checkbox" id="motion"> Animate the waterfall</label>
+    <label class="volume" for="water">Water <input type="range" id="water" min="0" max="1" step=".05" value="0"></label>
+    <label class="volume" for="wind">Wind <input type="range" id="wind" min="0" max="1" step=".05" value="0"></label>
+    <label><input type="checkbox" id="navigation"> Enable viewpoint changes</label>
+    <div class="row" aria-label="Viewpoints"><button data-station="arrival">Arrival</button><button data-station="deck" disabled>Deck</button><button data-station="passage" disabled>Passage</button></div>
+    <div class="row"><button id="stone">Light the stone</button><button id="recall">Recall stone</button></div>
+    <button id="instrument-mute" aria-pressed="false">Mute instrument</button><label><input type="checkbox" id="quiet-effects"> Reduce instrument effects</label><p>Click a floating bar or press keys 1–8. In VR, tap down gently with an index fingertip, raising it between notes. Set sound and effects before entering VR. Open the cliff screen when comfortable.</p><p>In VR, look slightly right for the controls plaque. Rest your gaze on a row to select it.</p>
+  </section>
+</main>
+<noscript>Enable JavaScript to enter Raincourt.</noscript>
+</body></html>
