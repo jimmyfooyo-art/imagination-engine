@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spiral Court · Sanctuary v0.3</title>
+<script src="../v0.1/vendor/aframe-v1.7.1.min.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#071c23;color:#e5fcf4;font:15px system-ui}#hud{position:fixed;z-index:3;left:12px;top:12px;max-width:min(390px,calc(100% - 24px));background:#091d25e8;border:1px solid #48736d;border-radius:16px;padding:14px;box-shadow:0 4px 24px #0005}h1{font-size:24px;margin:3px 0}small{color:#9ebdb9}p{margin:7px 0}button{color:#ecfff5;background:#163d43;border:1px solid #4d8b84;border-radius:9px;padding:9px;cursor:pointer}button:focus-visible{outline:3px solid white}#keys{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:8px 0}#keys button{padding:9px 3px}#status{min-height:2.5em;color:#bce9df}#hud[hidden]{display:none}label{display:flex;align-items:center;gap:6px}input[type=range]{width:100px}#note{font-size:12px}#collapse{float:right}#body[hidden]{display:none}
+</style>
+<script>
+(() => {
+'use strict';
+const midi=[48,50,52,53,55,57,59,60,62,64,65,67,69,71,72];
+const notes=midi.map(n=>440*Math.pow(2,(n-69)/12));
+const labels=midi.map(n=>['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][n%12]+(Math.floor(n/12)-1));
+const places={tide:[0,0],garden:[-4.1,0],gong:[4.1,0]};
+let station='tide',gongVoices=[],gongGlow,gongFace,trail=[],drops=[],plantLights=[];
+const families=['Stone','Water','Wind','Light'];
+const colors=['#72a89b','#31d8c3','#9cc4df','#f3dca2'];
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const T=AFRAME.THREE;
+const $=id=>document.getElementById(id);
+const state={volume:.45,quiet:false,history:[],found:new Set(),lastEvent:{},lastStrike:Array(notes.length).fill(-Infinity)};
+try{state.found=new Set(JSON.parse(localStorage.getItem('spiral-court-discoveries')||'[]'));}catch(e){}
+const positions=[],bars=[],waves=[];
+let poolMaterial,core,world,plaque;
+const audio={
+ ctx:null,master:null,comp:null,voices:new Set(),
+ async unlock(){
+  if(!this.ctx){
+   const C=window.AudioContext||window.webkitAudioContext;if(!C)return false;
+   this.ctx=new C();this.master=this.ctx.createGain();this.master.gain.value=state.volume*.28;
+   this.comp=this.ctx.createDynamicsCompressor();this.comp.threshold.value=-18;this.comp.ratio.value=5;
+   this.master.connect(this.comp).connect(this.ctx.destination);
+  }
+  if(this.ctx.state==='suspended')await this.ctx.resume();
+  return this.ctx.state==='running';
+ },
+ setVolume(v){if(this.master)this.master.gain.setTargetAtTime(v*.28,this.ctx.currentTime,.08)},
+ // Shared modal synthesizer: instruments supply mode ratios, decay, and strike-dependent amplitudes.
+ modal({frequency,modes,velocity=.45,position=0,pan=0,duration=1.8}){
+  if(!this.ctx||this.ctx.state!=='running'||state.volume===0)return;
+  const c=this.ctx,t=c.currentTime,group=c.createGain();group.gain.value=.32*clamp(velocity,.08,1);
+  let output=group;if(c.createStereoPanner){const stereo=c.createStereoPanner();stereo.pan.value=clamp(pan,-1,1);group.connect(stereo);output=stereo;}
+  output.connect(this.master);const nodes=[];
+  for(const m of modes){
+   const f=frequency*m.ratio;if(f>c.sampleRate*.44)continue;
+   const osc=c.createOscillator(),g=c.createGain();
+   const amp=Math.max(.0002,m.amp*(1+position*(m.ratio-1)*.07));
+   const decay=Math.min(duration,m.decay||duration);
+   osc.type='sine';osc.frequency.value=f;
+   g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(amp,t+.008);
+   g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(.06,decay));
+   osc.connect(g).connect(group);osc.start(t);osc.stop(t+Math.max(.08,decay)+.02);nodes.push(osc);
+  }
+  const voice={group,nodes,stop(){group.gain.setTargetAtTime(0,c.currentTime,.045);}};
+  this.voices.add(voice);
+  if(this.voices.size>20){const old=this.voices.values().next().value;old.stop();this.voices.delete(old);}
+  setTimeout(()=>{group.disconnect();if(output!==group)output.disconnect();this.voices.delete(voice)},(duration+.15)*1000);
+  return voice;
+ },
+ strike(note,velocity,position=.4){
+  const f=note%4;
+  const presets=[
+   [{ratio:1,amp:.9,decay:1.1},{ratio:3.99,amp:.25,decay:.3},{ratio:9.1,amp:.10,decay:.13}],
+   [{ratio:1,amp:.8,decay:1.7},{ratio:2,amp:.29,decay:1.2},{ratio:2.98,amp:.15,decay:.8}],
+   [{ratio:1,amp:.72,decay:1.3},{ratio:2.76,amp:.23,decay:1.25},{ratio:5.4,amp:.10,decay:.7}],
+   [{ratio:1,amp:.65,decay:1.8},{ratio:2,amp:.32,decay:1.4},{ratio:4.18,amp:.16,decay:1.15}]
+  ];
+  return this.modal({frequency:notes[note],modes:presets[f],velocity,position,pan:clamp(positions[note].x,-1,1),duration:2});
+ }
+};
+window.ResonanceAudio=audio;
+function entity(parent,tag,attrs){const e=document.createElement(tag);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,v));parent.appendChild(e);return e;}
+function say(message){if($('status'))$('status').textContent=message;if(plaque)plaque.setAttribute('text','value',message);}
+function updateFound(){if($('count'))$('count').textContent=state.found.size+' / 4 discoveries';}
+function wave(x,z,strength=1){waves.push({x,z,t:performance.now()/1000,a:strength});if(waves.length>8)waves.shift();}
+function discovery(name,indices){
+ const now=performance.now();if(now-(state.lastEvent[name]||-10000)<4000)return;
+ state.lastEvent[name]=now;state.found.add(name);
+ try{localStorage.setItem('spiral-court-discoveries',JSON.stringify([...state.found]))}catch(e){}
+ updateFound();say(name+' · the tide answers');
+ if(core){core.setAttribute('material','emissiveIntensity',1.1);core.setAttribute('scale','1.35 1.35 1.35');setTimeout(()=>{core.setAttribute('material','emissiveIntensity',.25);core.setAttribute('scale','1 1 1');},1300);}
+ if(!state.quiet){for(const i of indices){const p=positions[i];wave(p.x,p.z,1.15)}wave(0,-.6,1.25);}
+ audio.modal({frequency:65.406,modes:[{ratio:1,amp:.7,decay:2.5},{ratio:2,amp:.28,decay:2.2},{ratio:3,amp:.16,decay:1.6}],velocity:.3,duration:2.6});
+}
+function spawnDrop(i,v){
+ const p=positions[i];if(!p||!world||state.quiet)return;
+ const d=drops.find(d=>!d.active)||drops[0];if(!d)return;
+ d.active=true;d.t=performance.now()/1000;d.x=p.x;d.y=p.y;d.z=p.z;d.v=v;
+ d.mesh.position.set(p.x,p.y-.06,p.z);d.mesh.visible=true;
+}
+function go(name){
+ if(!places[name])return;
+ station=name;const rig=$('rig');const [x,z]=places[name];rig.object3D.position.set(x,0,z);
+ state.history.length=0;say({tide:'Spiral Court · play the ascending tide',garden:'Stillwater Garden · touch the stones',gong:'Echo Court · explore the gong surface'}[name]);
+}
+function gongHit(x,y,velocity=.6){
+ const r=clamp(Math.hypot(x,y)/.67,0,1),angle=Math.atan2(y,x);
+ const ratios=[1,1.38,1.83,2.42,3.12,4.19,5.63,7.18,9.4,12.2];
+ const modes=ratios.map((ratio,j)=>({ratio,amp:Math.max(.018,(.62/(1+j*.48))*(j===0?1.45-r:.24+r*.86)*(j===0?1:.55+.45*Math.abs(Math.cos((j%5+1)*angle+r*j*1.7)))),decay:Math.max(.7,7-j*.56)}));
+ audio.unlock().then(ok=>{if(ok){gongVoices=gongVoices.filter(v=>audio.voices.has(v));const voice=audio.modal({frequency:77,modes,velocity,position:r,pan:.1,duration:7});if(voice)gongVoices.push(voice);}}).catch(()=>say('Sound unavailable.'));
+ if(!state.quiet&&gongGlow){gongGlow.setAttribute('material','emissiveIntensity',.8);clearTimeout(gongGlow._fade);gongGlow._fade=setTimeout(()=>gongGlow.setAttribute('material','emissiveIntensity',.13),1100);}
+ say(r<.25?'Echo · deep core':r<.7?'Echo · harmonic field':'Echo · bright outer rim');
+}
+function damp(){gongVoices.forEach(v=>v.stop());gongVoices=[];say('Echo · damped');}
+function strike(i,velocity=.55,position=.4){
+ if(!positions[i])return;
+ const now=performance.now();if(now-state.lastStrike[i]<160)return;state.lastStrike[i]=now;
+ audio.unlock().then(ok=>{if(ok)audio.strike(i,velocity,position)}).catch(()=>say('Sound unavailable. Visual play still works.'));
+ const bar=bars[i];bar.setAttribute('material','emissiveIntensity',state.quiet?.35:.9);
+ clearTimeout(bar._fade);bar._fade=setTimeout(()=>bar.setAttribute('material','emissiveIntensity',.12),250);
+ if(!state.quiet)wave(positions[i].x,positions[i].z,.32+velocity*.7);
+ say(families[i%4]+' · '+labels[i]);
+ if(!state.quiet)spawnDrop(i,velocity);
+ const h=state.history;h.push({i,t:now});while(h.length&&now-h[0].t>4000)h.shift();
+ const last2=h.slice(-2),last3=h.slice(-3);
+ if(last2.length===2&&last2.every(n=>n.i%4===1)&&last2[0].i!==last2[1].i&&now-last2[0].t<1500)discovery('Twin Waters',last2.map(n=>n.i));
+ if(last3.length===3&&last3[1].i===last3[0].i+1&&last3[2].i===last3[1].i+1&&now-last3[0].t<2200)discovery('Balanced Arc',last3.map(n=>n.i));
+ const seq=h.slice(-5);
+ if(seq.length===5&&seq.every((n,j)=>j===0||n.i-seq[j-1].i===seq[1].i-seq[0].i)&&Math.abs(seq[1].i-seq[0].i)===1&&now-seq[0].t<3500){
+  discovery('Spiral Cascade',seq.map(n=>n.i));
+  if(!state.quiet)for(let k=0;k<notes.length;k++){const i=seq[1].i>seq[0].i?k:notes.length-1-k;setTimeout(()=>{spawnDrop(i,.7);wave(positions[i].x,positions[i].z,.8);},k*75);}
+ }
+ if(new Set(h.map(n=>n.i%4)).size===4){discovery('Sanctuary Wake',h.map(n=>n.i));if(!state.quiet)plantLights.forEach(e=>e.setAttribute('material','emissiveIntensity',.6));}
+}
+AFRAME.registerComponent('tide-lab',{
+ init(){
+ world=this.el;
+ const stone='../v0.1/assets/slate_floor.jpg',wood='../v0.1/assets/wood_planks.jpg';
+ // Three connected courts on a continuous, level platform. No simulated cliff edge at the play area.
+ entity(world,'a-box',{position:'0 -.22 -1.3',width:13.6,height:.44,depth:6.8,material:'src:url('+stone+');repeat:12 6;color:#9aa6a0;roughness:.96'});
+ for(const x of [-4.1,0,4.1]){
+  entity(world,'a-cylinder',{position:x+' -.055 -.7',radius:1.95,height:.11,material:'src:url('+stone+');repeat:4 4;color:#788d85',segmentsRadial:48});
+  for(const side of [-1,1]){
+   entity(world,'a-cylinder',{position:(x+side*1.65)+' .8 -2.7',radius:.075,height:1.6,color:'#534b3e'});
+  }
+  entity(world,'a-box',{position:x+' 1.62 -2.7',width:3.5,height:.16,depth:.19,material:'src:url('+wood+');color:#786653'});
+ }
+ // Low boundary parapets and timber perimeter keep the ocean view legible.
+ for(const x of [-6.65,6.65])entity(world,'a-box',{position:x+' .3 -1.3',width:.23,height:.6,depth:6.8,color:'#465e59'});
+ entity(world,'a-box',{position:'0 .32 -4.55',width:13.6,height:.64,depth:.24,color:'#465e59'});
+ for(const x of [-5.9,-3,-.1,2.9,5.9]){
+  entity(world,'a-cylinder',{position:x+' .64 -4.45',radius:.09,height:1.28,color:'#443e37'});
+ }
+ entity(world,'a-box',{position:'0 1.22 -4.45',width:13.2,height:.11,depth:.16,material:'src:url('+wood+');color:#776c58'});
+ // Stillwater Garden: luminous touch stones and branching botanical silhouettes.
+ entity(world,'a-cylinder',{position:'-4.1 .07 -.9',radius:1.25,height:.14,color:'#172f34',segmentsRadial:48});
+ entity(world,'a-cylinder',{position:'-4.1 .145 -.9',radius:1.16,height:.018,material:'color:#296b68;metalness:.65;roughness:.3',segmentsRadial:48});
+ for(let j=0;j<7;j++){
+  const a=j*Math.PI*2/7,x=-4.1+Math.sin(a)*.84,z=-.9+Math.cos(a)*.84;
+  const e=entity(world,'a-icosahedron',{position:x+' .34 '+z,radius:.15,detail:1,class:'playable',material:'color:#4f716a;emissive:#2bb8a0;emissiveIntensity:.12;roughness:.7'});
+  plantLights.push(e);e.addEventListener('click',()=>{audio.unlock().then(ok=>{if(ok)audio.modal({frequency:notes[j],modes:[{ratio:1,amp:.7,decay:2.8},{ratio:2.01,amp:.14,decay:1.9}],velocity:.35,duration:3});}).catch(()=>{});e.setAttribute('material','emissiveIntensity',.65);say('Stillwater · a stone awakens');});
+  const treeX=-4.1+Math.sin(a)*1.43,treeZ=-.9+Math.cos(a)*1.43;
+  entity(world,'a-cylinder',{position:treeX+' .57 '+treeZ,radius:.045,height:1.12,color:'#4b4e3b'});
+  entity(world,'a-sphere',{position:treeX+' 1.12 '+treeZ,radius:.27,scale:'1 1.4 1',material:'color:#587b5d;roughness:1',segmentsWidth:8,segmentsHeight:6});
+ }
+ // Echo Court: playable first gong surface, with continuous radial/angular strike variation.
+ entity(world,'a-torus',{position:'4.1 1.30 -1.20',radius:.79,radiusTubular:.038,segmentsRadial:10,segmentsTubular:56,material:'color:#554e40;metalness:.5;roughness:.5'});
+ gongFace=entity(world,'a-cylinder',{position:'4.1 1.30 -1.20',rotation:'90 0 0',radius:.67,height:.058,segmentsRadial:64,class:'playable',material:'color:#807356;metalness:.8;roughness:.38;emissive:#39351b;emissiveIntensity:.13'});
+ gongGlow=gongFace;
+ gongFace.addEventListener('click',e=>{const p=e.detail?.intersection?.point;if(p){gongHit(p.x-4.1,p.y-1.30,.62);}else gongHit(0,0,.6);});
+ for(const r of [.17,.34,.51,.64])entity(world,'a-torus',{position:'4.1 1.30 -1.165',radius:r,radiusTubular:.004,segmentsRadial:6,segmentsTubular:48,material:'shader:flat;color:#7b9d8a'});
+ entity(world,'a-sphere',{position:'4.1 1.30 -1.16',radius:.12,scale:'1 1 .22',material:'color:#79715b;metalness:.8;roughness:.4'});
+ const mute=entity(world,'a-box',{position:'4.94 1.02 -.85',width:.24,height:.12,depth:.13,color:'#345451',class:'playable'});mute.addEventListener('click',damp);
+ entity(world,'a-text',{position:'4.94 1.13 -.85',value:'DAMP',align:'center',width:.75,color:'#c5e5d9'});
+ // Station plaques: fixed viewpoints, explicit click/trigger; no automatic locomotion.
+ for(const [name,x] of Object.entries({garden:-.76,tide:0,gong:.76})){
+  for(const origin of [-4.1,0,4.1]){
+   const px=origin+x;
+   const b=entity(world,'a-box',{position:px+' 1.68 -2.46',width:.67,height:.18,depth:.06,material:'color:#294a46;emissive:#15352e;emissiveIntensity:.2',class:'playable'});
+   b.addEventListener('click',()=>go(name));
+   entity(world,'a-text',{position:px+' 1.68 -2.415',value:{garden:'GARDEN',tide:'TIDE',gong:'ECHO'}[name],align:'center',width:1.65,color:'#e3f2e9'});
+  }
+ }
+ for(let j=0;j<36;j++){const mesh=new T.Mesh(new T.SphereGeometry(.014,6,5),new T.MeshBasicMaterial({color:0x64e8dc}));mesh.visible=false;world.object3D.add(mesh);drops.push({mesh,active:false});}
+ 
+ entity(world,'a-cylinder',{position:'0 .07 -.7',radius:1.37,height:.12,color:'#263b3c',segmentsRadial:64});
+ // Water plane computes signed wave interference instead of independent sprite ripples.
+ const plane=new T.Mesh(new T.CircleGeometry(1.30,64),new T.ShaderMaterial({
+ uniforms:{time:{value:0},sources:{value:Array.from({length:8},()=>new T.Vector4(0,0,-100,0))}},
+ vertexShader:'varying vec2 p; void main(){p=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+ fragmentShader:'precision mediump float; varying vec2 p; uniform float time; uniform vec4 sources[8]; void main(){float w=0.0;for(int i=0;i<8;i++){vec4 s=sources[i];float age=time-s.z;float d=length(p-s.xy);float front=d-age*.62;float env=exp(-front*front*32.0)*exp(-max(age,0.0)*.85)*step(0.0,age);w+=sin(front*32.0)*env*s.w;}vec3 base=vec3(.025,.13,.16);vec3 col=base+vec3(.07,.46,.44)*abs(w)+vec3(.12,.20,.15)*max(w,0.0);gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);}'
+ }));
+ plane.rotation.x=-Math.PI/2;plane.position.set(0,.135,-.7);world.object3D.add(plane);poolMaterial=plane.material;
+ for(let i=0;i<notes.length;i++){
+  const angle=-1.65+i*.52,r=1.02-i*.047,x=r*Math.sin(angle),z=-.90+r*Math.cos(angle);
+  const y=.88+i*.049;
+  positions.push(new T.Vector3(x,y,z));
+  const root=entity(world,'a-entity',{position:x+' '+y+' '+z,rotation:'0 '+(-angle*180/Math.PI)+' 0'});
+  const bar=entity(root,'a-box',{width:.115,height:.065,depth:.23-i*.005,material:'src:url(../v0.1/assets/wood_planks.jpg);color:#343a36;roughness:.83;metalness:.05;emissive:'+colors[i%4]+';emissiveIntensity:.12',class:'playable'});
+  bars.push(bar);bar.addEventListener('click',()=>strike(i,.55,.5));
+  entity(root,'a-box',{position:'0 .035 0',width:.012,height:.005,depth:.18-i*.004,material:'shader:flat;color:'+colors[i%4]});
+  entity(root,'a-text',{value:labels[i],position:'0 .12 0',align:'center',width:.65,color:colors[i%4]});
+ }
+ core=entity(world,'a-icosahedron',{position:'0 .62 -1.07',radius:.115,detail:1,material:'color:#1a6b69;emissive:#33dbbb;emissiveIntensity:.25;metalness:.5;roughness:.25'});
+ plaque=entity(world,'a-entity',{position:'0 1.92 -2.46',text:'value:Spiral Court | Fractured Tide;align:center;width:2.4;color:#d7f6ec;wrapCount:36'});
+ },
+ tick(){
+ if(!poolMaterial)return;const now=performance.now()/1000;poolMaterial.uniforms.time.value=now;
+ for(const d of drops){if(!d.active)continue;const age=now-d.t;const y=d.y-.06-1.65*age*age;if(state.quiet||y<.14){d.active=false;d.mesh.visible=false;}else d.mesh.position.set(d.x,y,d.z);}
+ 
+ for(let i=0;i<8;i++){const w=waves[i];poolMaterial.uniforms.sources.value[i].set(w?w.x:0,w?-(w.z+.7):0,w?w.t:-100,w?w.a:0);}
+ }
+});
+AFRAME.registerComponent('tide-touch',{
+ schema:{hand:{default:'left'}},
+ init(){this.previous=null;this.inside=new Set();this.last=0;this.point=new T.Vector3();},
+ tick(t){
+ const xr=this.el.sceneEl.renderer?.xr,session=xr?.getSession?.();
+ const controller=Array.from(session?.inputSources||[]).find(s=>s.handedness===this.data.hand&&s.hand);
+ if(!controller?.hand||!this.el.sceneEl.is('vr-mode')){this.previous=null;this.inside.clear();return;}
+ // Read the native joint pose in the same floor reference space as the stationary world.
+ const frame=xr?.getFrame?.(),space=xr?.getReferenceSpace?.();
+ const joint=controller.hand.get('index-finger-tip');const pose=joint&&frame&&space?frame.getJointPose(joint,space):null;
+ if(!pose){this.previous=null;this.inside.clear();return;}
+ const p=pose.transform.position;this.point.set(p.x,p.y,p.z);$('rig').object3D.localToWorld(this.point);if(this.station!==station){this.previous=null;this.inside.clear();this.station=station;}
+ const dt=clamp((t-this.last)/1000,.008,.08);const speed=this.previous?this.point.distanceTo(this.previous)/dt:0;this.last=t;
+ for(let i=0;i<positions.length;i++){const local=bars[i].parentElement.object3D.worldToLocal(this.point.clone()),dx=local.x,dy=local.y,dz=local.z;
+ const hit=Math.abs(dx)<.065&&Math.abs(dy)<.07&&Math.abs(dz)<(.125-i*.0025);
+ if(hit&&!this.inside.has(i)&&this.previous)strike(i,clamp(.24+speed*.26,.25,.85),clamp(Math.abs(dz)/.135,0,1));
+ if(hit)this.inside.add(i);else this.inside.delete(i);
+ }
+ if(!this.previous)this.previous=new T.Vector3();this.previous.copy(this.point);
+ }
+});
+document.addEventListener('DOMContentLoaded',()=>{
+ updateFound();
+ $('sound').onclick=async()=>{try{const ok=await audio.unlock();say(ok?'Sound awake. Play freely.':'Sound unavailable.');}catch(e){say('Tap again to enable sound.');}};
+ $('volume').oninput=e=>{state.volume=Number(e.target.value);audio.setVolume(state.volume);};
+ $('quiet').onchange=e=>{state.quiet=e.target.checked;if(state.quiet)waves.length=0;};
+ $('collapse').onclick=()=>{$('body').hidden=!$('body').hidden;$('collapse').textContent=$('body').hidden?'+':'−';};
+ $('reset').onclick=()=>{state.found.clear();state.history.length=0;state.lastEvent={};try{localStorage.removeItem('spiral-court-discoveries')}catch(e){}updateFound();say('Discoveries cleared.');};
+ for(let i=0;i<notes.length;i++){const b=document.createElement('button');b.textContent=labels[i];b.title=families[i%4];b.setAttribute('aria-label','Play '+families[i%4]+' '+b.textContent);b.onclick=()=>strike(i);$('keys').appendChild(b);}
+ document.addEventListener('keydown',e=>{if(e.target.matches('input,button')||e.repeat)return;const k='1234567890qwert'.indexOf(e.key.toLowerCase());if(k>=0)strike(k);});
+ const scene=document.querySelector('a-scene');
+ $('enter').onclick=async()=>{try{audio.unlock().catch(()=>{});await scene.enterVR();}catch(e){say('VR could not start. Use Quest Browser over HTTPS.');}};
+ document.querySelectorAll('[data-place]').forEach(b=>b.onclick=()=>go(b.dataset.place));
+ $('gongtest').onclick=()=>gongHit(0,0,.55);$('gongrim').onclick=()=>gongHit(.58,.16,.7);$('damp').onclick=damp;
+ scene.addEventListener('enter-vr',()=>{$('hud').hidden=true;});scene.addEventListener('exit-vr',()=>{$('hud').hidden=false;});
+ document.addEventListener('visibilitychange',()=>{if(audio.ctx){if(document.hidden)audio.setVolume(0);else audio.setVolume(state.volume);}});
+});
+})();
+</script></head>
+<body>
+<a-scene renderer="antialias:true;colorManagement:true" webxr="referenceSpaceType:local-floor;optionalFeatures:hand-tracking" xr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false">
+<a-sky src="../v0.1/assets/ocean-lookout.jpg" radius="100"></a-sky>
+<a-entity light="type:hemisphere;color:#d5efe9;groundColor:#475655;intensity:1.5"></a-entity>
+<a-entity light="type:directional;color:#ffefce;intensity:1.3" position="-3 5 -2"></a-entity>
+<a-entity tide-lab></a-entity>
+<a-entity id="rig"><a-camera position="0 1.6 0" wasd-controls="enabled:false" cursor="rayOrigin:mouse" raycaster="objects:.playable"></a-camera>
+<a-entity laser-controls="hand:left" raycaster="objects:.playable;far:5"></a-entity>
+<a-entity laser-controls="hand:right" raycaster="objects:.playable;far:5"></a-entity>
+<a-entity hand-tracking-controls="hand:left;modelStyle:dots" tide-touch="hand:left"></a-entity>
+<a-entity hand-tracking-controls="hand:right;modelStyle:dots" tide-touch="hand:right"></a-entity>
+</a-entity>
+</a-scene>
+<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SANCTUARY v0.3</small><h1>Spiral Court</h1><div id="body"><p>Three connected courts. Fifteen ascending tones. Sound becomes water.</p><nav><button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button></nav><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: select court plaques with controller rays, or try index-finger strikes on Tide. Gong and garden use ray clicks for now. Stay stationary in a clear play area.</p></div></main>
+</body></html>
