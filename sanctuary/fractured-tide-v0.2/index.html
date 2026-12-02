@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fractured Tide · Resonance Lab v0.2</title>
+<script src="../v0.1/vendor/aframe-v1.7.1.min.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#071c23;color:#e5fcf4;font:15px system-ui}#hud{position:fixed;z-index:3;left:12px;top:12px;max-width:min(390px,calc(100% - 24px));background:#091d25e8;border:1px solid #48736d;border-radius:16px;padding:14px;box-shadow:0 4px 24px #0005}h1{font-size:24px;margin:3px 0}small{color:#9ebdb9}p{margin:7px 0}button{color:#ecfff5;background:#163d43;border:1px solid #4d8b84;border-radius:9px;padding:9px;cursor:pointer}button:focus-visible{outline:3px solid white}#keys{display:flex;gap:4px;margin:8px 0}#keys button{flex:1;padding:9px 3px}#status{min-height:2.5em;color:#bce9df}#hud[hidden]{display:none}label{display:flex;align-items:center;gap:6px}input[type=range]{width:100px}#note{font-size:12px}#collapse{float:right}#body[hidden]{display:none}
+</style>
+<script>
+(() => {
+'use strict';
+const notes=[130.813,146.832,164.814,195.998,220,261.626,293.665,329.628];
+const families=['Stone','Water','Wind','Light'];
+const colors=['#72a89b','#31d8c3','#9cc4df','#f3dca2'];
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const T=AFRAME.THREE;
+const $=id=>document.getElementById(id);
+const state={volume:.45,quiet:false,history:[],found:new Set(),lastEvent:{},lastStrike:Array(8).fill(-Infinity)};
+try{state.found=new Set(JSON.parse(localStorage.getItem('fractured-tide-discoveries')||'[]'));}catch(e){}
+const positions=[],bars=[],waves=[];
+let poolMaterial,core,world,plaque;
+const audio={
+ ctx:null,master:null,comp:null,voices:new Set(),
+ async unlock(){
+  if(!this.ctx){
+   const C=window.AudioContext||window.webkitAudioContext;if(!C)return false;
+   this.ctx=new C();this.master=this.ctx.createGain();this.master.gain.value=state.volume*.28;
+   this.comp=this.ctx.createDynamicsCompressor();this.comp.threshold.value=-18;this.comp.ratio.value=5;
+   this.master.connect(this.comp).connect(this.ctx.destination);
+  }
+  if(this.ctx.state==='suspended')await this.ctx.resume();
+  return this.ctx.state==='running';
+ },
+ setVolume(v){if(this.master)this.master.gain.setTargetAtTime(v*.28,this.ctx.currentTime,.08)},
+ // Shared modal synthesizer: instruments supply mode ratios, decay, and strike-dependent amplitudes.
+ modal({frequency,modes,velocity=.45,position=0,pan=0,duration=1.8}){
+  if(!this.ctx||this.ctx.state!=='running'||state.volume===0)return;
+  const c=this.ctx,t=c.currentTime,group=c.createGain();group.gain.value=.32*clamp(velocity,.08,1);
+  let output=group;if(c.createStereoPanner){const stereo=c.createStereoPanner();stereo.pan.value=clamp(pan,-1,1);group.connect(stereo);output=stereo;}
+  output.connect(this.master);const nodes=[];
+  for(const m of modes){
+   const f=frequency*m.ratio;if(f>c.sampleRate*.44)continue;
+   const osc=c.createOscillator(),g=c.createGain();
+   const amp=Math.max(.0002,m.amp*(1+position*(m.ratio-1)*.07));
+   const decay=Math.min(duration,m.decay||duration);
+   osc.type='sine';osc.frequency.value=f;
+   g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(amp,t+.008);
+   g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(.06,decay));
+   osc.connect(g).connect(group);osc.start(t);osc.stop(t+Math.max(.08,decay)+.02);nodes.push(osc);
+  }
+  const voice={group,nodes,stop(){group.gain.setTargetAtTime(0,c.currentTime,.045);}};
+  this.voices.add(voice);
+  if(this.voices.size>20){const old=this.voices.values().next().value;old.stop();this.voices.delete(old);}
+  setTimeout(()=>{group.disconnect();if(output!==group)output.disconnect();this.voices.delete(voice)},(duration+.15)*1000);
+  return voice;
+ },
+ strike(note,velocity,position=.4){
+  const f=note%4;
+  const presets=[
+   [{ratio:1,amp:.9,decay:1.1},{ratio:3.99,amp:.25,decay:.3},{ratio:9.1,amp:.10,decay:.13}],
+   [{ratio:1,amp:.8,decay:1.7},{ratio:2,amp:.29,decay:1.2},{ratio:2.98,amp:.15,decay:.8}],
+   [{ratio:1,amp:.72,decay:1.3},{ratio:2.76,amp:.23,decay:1.25},{ratio:5.4,amp:.10,decay:.7}],
+   [{ratio:1,amp:.65,decay:1.8},{ratio:2,amp:.32,decay:1.4},{ratio:4.18,amp:.16,decay:1.15}]
+  ];
+  return this.modal({frequency:notes[note],modes:presets[f],velocity,position,pan:(note-3.5)/5,duration:2});
+ }
+};
+window.ResonanceAudio=audio;
+function entity(parent,tag,attrs){const e=document.createElement(tag);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,v));parent.appendChild(e);return e;}
+function say(message){if($('status'))$('status').textContent=message;if(plaque)plaque.setAttribute('text','value',message);}
+function updateFound(){if($('count'))$('count').textContent=state.found.size+' / 3 discoveries';}
+function wave(x,z,strength=1){waves.push({x,z,t:performance.now()/1000,a:strength});if(waves.length>8)waves.shift();}
+function discovery(name,indices){
+ const now=performance.now();if(now-(state.lastEvent[name]||-10000)<4000)return;
+ state.lastEvent[name]=now;state.found.add(name);
+ try{localStorage.setItem('fractured-tide-discoveries',JSON.stringify([...state.found]))}catch(e){}
+ updateFound();say(name+' · the tide answers');
+ if(core){core.setAttribute('material','emissiveIntensity',1.1);core.setAttribute('scale','1.35 1.35 1.35');setTimeout(()=>{core.setAttribute('material','emissiveIntensity',.25);core.setAttribute('scale','1 1 1');},1300);}
+ if(!state.quiet){for(const i of indices){const p=positions[i];wave(p.x,p.z,1.15)}wave(0,-.6,1.25);}
+ audio.modal({frequency:65.406,modes:[{ratio:1,amp:.7,decay:2.5},{ratio:2,amp:.28,decay:2.2},{ratio:3,amp:.16,decay:1.6}],velocity:.3,duration:2.6});
+}
+function strike(i,velocity=.55,position=.4){
+ if(!positions[i])return;
+ const now=performance.now();if(now-state.lastStrike[i]<160)return;state.lastStrike[i]=now;
+ audio.unlock().then(ok=>{if(ok)audio.strike(i,velocity,position)}).catch(()=>say('Sound unavailable. Visual play still works.'));
+ const bar=bars[i];bar.setAttribute('material','emissiveIntensity',state.quiet?.35:.9);
+ clearTimeout(bar._fade);bar._fade=setTimeout(()=>bar.setAttribute('material','emissiveIntensity',.12),250);
+ if(!state.quiet)wave(positions[i].x,positions[i].z,.32+velocity*.7);
+ say(families[i%4]+' · '+['C','D','E','G','A','C','D','E'][i]);
+ const h=state.history;h.push({i,t:now});while(h.length&&now-h[0].t>4000)h.shift();
+ const last2=h.slice(-2),last3=h.slice(-3);
+ if(last2.length===2&&last2.every(n=>n.i%4===1)&&last2[0].i!==last2[1].i&&now-last2[0].t<1500)discovery('Twin Waters',last2.map(n=>n.i));
+ if(last3.length===3&&last3[1].i===last3[0].i+1&&last3[2].i===last3[1].i+1&&now-last3[0].t<2200)discovery('Balanced Arc',last3.map(n=>n.i));
+ if(new Set(h.map(n=>n.i%4)).size===4){discovery('Sanctuary Wake',h.map(n=>n.i));h.length=0;}
+}
+AFRAME.registerComponent('tide-lab',{
+ init(){
+ world=this.el;
+ entity(world,'a-cylinder',{position:'0 -.12 -.45',radius:2.6,height:.24,color:'#4c5750',segmentsRadial:48});
+ entity(world,'a-cylinder',{position:'0 .07 -.7',radius:1.37,height:.12,color:'#263b3c',segmentsRadial:64});
+ // Water plane computes signed wave interference instead of independent sprite ripples.
+ const plane=new T.Mesh(new T.CircleGeometry(1.30,64),new T.ShaderMaterial({
+ uniforms:{time:{value:0},sources:{value:Array.from({length:8},()=>new T.Vector4(0,0,-100,0))}},
+ vertexShader:'varying vec2 p; void main(){p=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+ fragmentShader:'precision mediump float; varying vec2 p; uniform float time; uniform vec4 sources[8]; void main(){float w=0.0;for(int i=0;i<8;i++){vec4 s=sources[i];float age=time-s.z;float d=length(p-s.xy);float front=d-age*.62;float env=exp(-front*front*32.0)*exp(-max(age,0.0)*.85)*step(0.0,age);w+=sin(front*32.0)*env*s.w;}vec3 base=vec3(.025,.13,.16);vec3 col=base+vec3(.07,.46,.44)*abs(w)+vec3(.12,.20,.15)*max(w,0.0);gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);}'
+ }));
+ plane.rotation.x=-Math.PI/2;plane.position.set(0,.135,-.7);world.object3D.add(plane);poolMaterial=plane.material;
+ for(let i=0;i<8;i++){
+  const angle=(i-3.5)*.24,x=.90*Math.sin(angle),z=-.17-.67*Math.cos(angle);
+  const y=1.12+(i%2)*.035;
+  positions.push(new T.Vector3(x,y,z));
+  const root=entity(world,'a-entity',{position:x+' '+y+' '+z,rotation:'0 '+(-angle*180/Math.PI)+' 0'});
+  const bar=entity(root,'a-box',{width:.145,height:.09,depth:.29-i*.011,material:'color:#262a27;roughness:.83;metalness:.05;emissive:'+colors[i%4]+';emissiveIntensity:.12',class:'playable'});
+  bars.push(bar);bar.addEventListener('click',()=>strike(i,.55,.5));
+  entity(root,'a-box',{position:'0 .047 0',width:.015,height:.005,depth:.19-i*.008,material:'shader:flat;color:'+colors[i%4]});
+  entity(root,'a-text',{value:['C','D','E','G','A','C','D','E'][i],position:'0 .12 0',align:'center',width:.65,color:colors[i%4]});
+ }
+ core=entity(world,'a-icosahedron',{position:'0 .62 -1.07',radius:.115,detail:1,material:'color:#1a6b69;emissive:#33dbbb;emissiveIntensity:.25;metalness:.5;roughness:.25'});
+ plaque=entity(world,'a-entity',{position:'0 1.68 -1.65',text:'value:Fractured Tide | Reach and play;align:center;width:2.4;color:#d7f6ec;wrapCount:36'});
+ },
+ tick(){
+ if(!poolMaterial)return;const now=performance.now()/1000;poolMaterial.uniforms.time.value=now;
+ for(let i=0;i<8;i++){const w=waves[i];poolMaterial.uniforms.sources.value[i].set(w?w.x:0,w?-(w.z+.7):0,w?w.t:-100,w?w.a:0);}
+ }
+});
+AFRAME.registerComponent('tide-touch',{
+ schema:{hand:{default:'left'}},
+ init(){this.previous=null;this.inside=new Set();this.last=0;this.point=new T.Vector3();},
+ tick(t){
+ const tracker=this.el.components['hand-tracking-controls'];const controller=tracker&&tracker.el.components['tracked-controls']?.controller;
+ if(!tracker||!tracker.hasPoses||!controller?.hand||!this.el.sceneEl.is('vr-mode')){this.previous=null;this.inside.clear();return;}
+ // Read the native joint pose in the same floor reference space as the stationary world.
+ const xr=this.el.sceneEl.renderer?.xr,frame=xr?.getFrame?.(),space=xr?.getReferenceSpace?.();
+ const joint=controller.hand.get('index-finger-tip');const pose=joint&&frame&&space?frame.getJointPose(joint,space):null;
+ if(!pose){this.previous=null;this.inside.clear();return;}
+ const p=pose.transform.position;this.point.set(p.x,p.y,p.z);
+ const dt=clamp((t-this.last)/1000,.008,.08);const speed=this.previous?this.point.distanceTo(this.previous)/dt:0;this.last=t;
+ for(let i=0;i<positions.length;i++){const n=positions[i],dx=this.point.x-n.x,dy=this.point.y-n.y,dz=this.point.z-n.z;
+ const hit=Math.abs(dx)<.073&&Math.abs(dy)<.075&&Math.abs(dz)<.135;
+ if(hit&&!this.inside.has(i)&&this.previous)strike(i,clamp(.24+speed*.26,.25,.85),clamp(Math.abs(dz)/.135,0,1));
+ if(hit)this.inside.add(i);else this.inside.delete(i);
+ }
+ if(!this.previous)this.previous=new T.Vector3();this.previous.copy(this.point);
+ }
+});
+document.addEventListener('DOMContentLoaded',()=>{
+ updateFound();
+ $('sound').onclick=async()=>{try{const ok=await audio.unlock();say(ok?'Sound awake. Play freely.':'Sound unavailable.');}catch(e){say('Tap again to enable sound.');}};
+ $('volume').oninput=e=>{state.volume=Number(e.target.value);audio.setVolume(state.volume);};
+ $('quiet').onchange=e=>{state.quiet=e.target.checked;if(state.quiet)waves.length=0;};
+ $('collapse').onclick=()=>{$('body').hidden=!$('body').hidden;$('collapse').textContent=$('body').hidden?'+':'−';};
+ $('reset').onclick=()=>{state.found.clear();state.history.length=0;state.lastEvent={};try{localStorage.removeItem('fractured-tide-discoveries')}catch(e){}updateFound();say('Discoveries cleared.');};
+ for(let i=0;i<8;i++){const b=document.createElement('button');b.textContent=['C','D','E','G','A','C','D','E'][i];b.title=families[i%4];b.setAttribute('aria-label','Play '+families[i%4]+' '+b.textContent);b.onclick=()=>strike(i);$('keys').appendChild(b);}
+ document.addEventListener('keydown',e=>{if(e.target.matches('input,button')||e.repeat)return;const n=Number(e.key);if(n>=1&&n<=8)strike(n-1);});
+ const scene=document.querySelector('a-scene');
+ $('enter').onclick=async()=>{try{await audio.unlock();await scene.enterVR();}catch(e){say('VR could not start. Use Quest Browser over HTTPS.');}};
+ scene.addEventListener('enter-vr',()=>{$('hud').hidden=true;});scene.addEventListener('exit-vr',()=>{$('hud').hidden=false;});
+ document.addEventListener('visibilitychange',()=>{if(audio.ctx){if(document.hidden)audio.setVolume(0);else audio.setVolume(state.volume);}});
+});
+})();
+</script></head>
+<body>
+<a-scene renderer="antialias:true;colorManagement:true" webxr="referenceSpaceType:local-floor;optionalFeatures:hand-tracking" xr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false">
+<a-sky src="../v0.1/assets/ocean-lookout.jpg" radius="100"></a-sky>
+<a-entity light="type:hemisphere;color:#d5efe9;groundColor:#475655;intensity:1.5"></a-entity>
+<a-entity light="type:directional;color:#ffefce;intensity:1.3" position="-3 5 -2"></a-entity>
+<a-entity tide-lab></a-entity>
+<a-entity id="rig"><a-camera position="0 1.6 0" wasd-controls="enabled:false" cursor="rayOrigin:mouse" raycaster="objects:.playable"></a-camera>
+<a-entity laser-controls="hand:left" raycaster="objects:.playable;far:5"></a-entity>
+<a-entity laser-controls="hand:right" raycaster="objects:.playable;far:5"></a-entity>
+<a-entity hand-tracking-controls="hand:left;modelStyle:dots" tide-touch="hand:left"></a-entity>
+<a-entity hand-tracking-controls="hand:right;modelStyle:dots" tide-touch="hand:right"></a-entity>
+</a-entity>
+</a-scene>
+<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / RESONANCE LAB</small><h1>Fractured Tide</h1><div id="body"><p>Strike floating wood. Watch sound become water.</p><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or press 1–8. Quest: controller ray + trigger, or try touching with index fingers. Stay stationary; adjust physical distance carefully. Use a clear play area.</p></div></main>
+</body></html>
