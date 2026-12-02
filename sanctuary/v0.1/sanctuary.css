@@ -1,0 +1,15 @@
+:root{color-scheme:dark;--cream:#f9f2df;--pine:#1d3029;--line:#64776c;font-family:"Segoe UI",Arial,sans-serif;color:var(--cream)}
+*{box-sizing:border-box}body{margin:0;background:var(--pine)}[hidden]{display:none!important}
+#interface{position:fixed;inset:0;pointer-events:none}header,.caption,#panel{position:absolute}
+header{top:0;left:0;right:0;padding:18px clamp(18px,4vw,52px);display:flex;justify-content:space-between;align-items:center;background:linear-gradient(#14201cbb,transparent);text-shadow:0 1px 5px #19231e}
+header span,.caption>p:first-child{font-size:.72rem;text-transform:uppercase;letter-spacing:.17em;font-weight:650}
+header small{font-size:.73rem;letter-spacing:.08em}
+.caption{bottom:0;left:0;width:100%;padding:44px clamp(18px,4vw,52px) 24px;background:linear-gradient(transparent,#101c19e6)}
+.caption p{margin:0}.caption h1{font:normal clamp(2.5rem,5vw,4.7rem)/1.08 Georgia,serif;letter-spacing:-.045em;margin:4px 0}
+#station-name{font:italic 1rem Georgia,serif}nav,.row,.panel-title{display:flex;gap:8px;align-items:center;flex-wrap:wrap}nav{margin:15px 0 7px}
+button,input,#panel{pointer-events:auto}button{border:1px solid #bbbfab;background:var(--pine);color:var(--cream);padding:10px 16px;border-radius:3px;cursor:pointer;font:inherit;font-size:.9rem}
+#settings,#enter{background:var(--cream);color:#1c3229;border-color:var(--cream)}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid #efc47d;outline-offset:3px}
+#status{font-size:.76rem}#panel{bottom:24px;right:clamp(12px,3vw,38px);background:#20352ff7;border:1px solid var(--line);padding:18px 21px;width:min(365px,calc(100% - 24px));max-height:88vh;overflow:auto;border-radius:5px}
+.panel-title{justify-content:space-between;margin-bottom:10px}h2{font:normal 1.7rem Georgia,serif;margin:0}#close{padding:3px 12px;font-size:1.35rem}
+label{display:flex;gap:10px;align-items:center;padding:7px 0}input{accent-color:#c6d6a9}.volume{justify-content:space-between}.volume input{width:70%}.row{margin:8px 0}.row button{padding:7px 10px}#panel p{font-size:.81rem;line-height:1.45;color:#d6dfd0;margin-bottom:0}
+@media(max-height:520px){.caption{padding-top:16px;padding-bottom:12px}.caption h1{font-size:2rem}}

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 610" role="img" aria-labelledby="t d">
+<title id="t">Raincourt floor plan</title><desc id="d">Facing the valley, the deck lies ahead of the raincourt, water runs along the left edge and a passage branches right toward the mystery door. Three marked viewpoint centers have coordinates in meters. Other outlines are schematic.</desc>
+<style>text{font-family:system-ui,sans-serif;fill:#19332e}.small{font-size:15px}.label{font-size:20px;font-weight:650}.dim{font-size:17px}.mark{fill:#ffe8a9;stroke:#203c35;stroke-width:3}.line{stroke:#315951;stroke-width:3;fill:none}</style>
+<rect width="900" height="610" fill="#f8f4e9"/>
+<text x="40" y="51" font-size="32" font-weight="700">Raincourt · arrival floor</text><text x="40" y="81" class="dim">Station centers in meters · outlines schematic · valley ahead (−Z)</text>
+<rect x="85" y="105" width="730" height="50" fill="#d4e4de"/><text x="450" y="138" text-anchor="middle" class="label">Valley and distant ridgelines</text>
+<path d="M170 165 H570 V335 H170 Z" fill="#ddd2af" stroke="#335f51" stroke-width="3"/>
+<path d="M170 325 V169 H570 V325" fill="none" stroke="#4e6451" stroke-width="10"/>
+<rect x="170" y="336" width="400" height="194" fill="#d4b186" stroke="#355349" stroke-width="3"/>
+<rect x="570" y="360" width="181" height="145" fill="#b7b9a7" stroke="#355349" stroke-width="3"/>
+<path d="M560 388 H581 V476 H560" fill="#d4b186"/>
+<path d="M628 359 H699" stroke="#63482c" stroke-width="11"/>
+<text x="665" y="344" text-anchor="middle" class="small">Mysterious door</text>
+<path d="M134 493 Q116 415 140 337 L140 180" fill="none" stroke="#669a97" stroke-width="14"/>
+<path d="M130 185 L140 165 L150 185" fill="#669a97"/>
+<text x="120" y="512" class="small" text-anchor="end">Rill / fall</text>
+<path d="M365 423 V248 M365 423 H663" stroke="#547665" stroke-width="4" stroke-dasharray="5 9" fill="none"/>
+<circle cx="365" cy="248" r="9" class="mark"/><circle cx="365" cy="423" r="9" class="mark"/><circle cx="663" cy="423" r="9" class="mark"/>
+<text x="365" y="218" text-anchor="middle" class="label">Observation deck</text><text x="365" y="280" text-anchor="middle" class="small">(0, −3.5)</text>
+<text x="365" y="384" text-anchor="middle" class="label">Sheltered arrival</text><text x="365" y="460" text-anchor="middle" class="small">(0, 0)</text>
+<text x="663" y="392" text-anchor="middle" class="label">Passage</text><text x="663" y="460" text-anchor="middle" class="small">(+3.2, 0)</text>
+<text x="195" y="314" class="small">Raised deck edge</text><text x="195" y="514" class="small">Roofed timber bay</text>
+<text x="40" y="570" class="dim">Dashed routes connect voluntary viewpoints. All three positions share a level floor.</text>
+</svg>

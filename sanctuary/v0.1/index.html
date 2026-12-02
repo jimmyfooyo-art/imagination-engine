@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1d3029">
+<title>Raincourt · Imagination Engine</title>
+<link rel="stylesheet" href="sanctuary.css">
+<script src="vendor/aframe-v1.7.1.min.js"></script>
+<script src="world.js"></script>
+<script src="interaction.js"></script>
+<script defer src="visit.js"></script>
+</head>
+<body>
+<a-scene xr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false" webxr="referenceSpaceType:local-floor;optionalFeatures:hand-tracking, local-floor" renderer="antialias:true;colorManagement:true" background="color:#b9c6c9">
+  <a-sky src="assets/ocean-lookout.jpg" radius="140" segments-width="64" segments-height="32"></a-sky>
+  <a-entity light="type:hemisphere;color:#fff4d9;groundColor:#9b8b77;intensity:1.45"></a-entity>
+  <a-entity light="type:directional;color:#fff1d3;intensity:1.6" position="-4 8 -5"></a-entity>
+  <a-entity sanctuary-world></a-entity>
+  <a-entity id="rig" sanctuary-interaction>
+    <a-camera position="0 1.55 0" wasd-controls="enabled:false" cursor="rayOrigin:mouse" raycaster="objects:.sanctuary-target"></a-camera>
+    <a-entity hand-tracking-grab-controls="hand:left" sanctuary-hand></a-entity>
+    <a-entity hand-tracking-grab-controls="hand:right" sanctuary-hand></a-entity>
+  </a-entity>
+</a-scene>
+<main id="interface">
+  <header><span>Imagination Engine</span><small>World 01 &nbsp;/&nbsp; v0.1</small></header>
+  <section class="caption"><p>The Sanctuary at the Edge of the World</p><h1>Raincourt</h1>
+    <p id="station-name">Sheltered arrival</p>
+    <nav aria-label="Visit controls"><button id="settings" aria-controls="panel" aria-expanded="false">Visit controls</button><button id="enter" hidden>Enter VR</button></nav>
+    <small id="status" role="status">Preparing the refuge…</small>
+  </section>
+  <section id="panel" hidden aria-label="Visit controls">
+    <div class="panel-title"><h2>Visit controls</h2><button id="close" aria-label="Close visit controls">×</button></div>
+    <label><input type="checkbox" id="shelter" checked> Screen the cliff view</label>
+    <label><input type="checkbox" id="motion"> Animate the waterfall</label>
+    <label class="volume" for="water">Water <input type="range" id="water" min="0" max="1" step=".05" value="0"></label>
+    <label class="volume" for="wind">Wind <input type="range" id="wind" min="0" max="1" step=".05" value="0"></label>
+    <label><input type="checkbox" id="navigation"> Enable viewpoint changes</label>
+    <div class="row" aria-label="Viewpoints"><button data-station="arrival">Arrival</button><button data-station="deck" disabled>Deck</button><button data-station="passage" disabled>Passage</button></div>
+    <div class="row"><button id="stone">Light the stone</button><button id="recall">Recall stone</button></div>
+    <p>In VR, look slightly right for the controls plaque. Rest your gaze on a row to select it.</p>
+  </section>
+</main>
+<noscript>Enable JavaScript to enter Raincourt.</noscript>
+</body></html>
