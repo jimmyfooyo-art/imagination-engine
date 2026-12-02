@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spiral Court · Sanctuary v0.3.1</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spiral Court · Sanctuary v0.3.2</title>
 <script src="../v0.1/vendor/aframe-v1.7.1.min.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#071c23;color:#e5fcf4;font:15px system-ui}#hud{position:fixed;z-index:3;left:12px;top:12px;max-width:min(390px,calc(100% - 24px));background:#091d25e8;border:1px solid #48736d;border-radius:16px;padding:14px;box-shadow:0 4px 24px #0005}h1{font-size:24px;margin:3px 0}small{color:#9ebdb9}p{margin:7px 0}button{color:#ecfff5;background:#163d43;border:1px solid #4d8b84;border-radius:9px;padding:9px;cursor:pointer}button:focus-visible{outline:3px solid white}#keys{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:8px 0}#keys button{padding:9px 3px}#status{min-height:2.5em;color:#bce9df}#hud[hidden]{display:none}label{display:flex;align-items:center;gap:6px}input[type=range]{width:100px}#note{font-size:12px}#collapse{float:right}#body[hidden]{display:none}
@@ -93,61 +93,103 @@ function go(name){
  state.history.length=0;say({tide:'Spiral Court · play the ascending tide',garden:'Stillwater Garden · touch the stones',gong:'Echo Court · explore the gong surface'}[name]);
 }
 // Continuous modal bank: strikes add energy to shared modes rather than launching independent recordings.
+// Persistent strike modes + separately driven friction oscillators. All gains start silent.
+function strikeWeights(r,a,speed){
+ const low=Math.pow(1-r,2.5),high=Math.pow(r,1.55),mid=Math.max(0,1-Math.abs(r-.52)*2.15);
+ const base=[1.36,.80,.46,.24,.15,.07,.035,.022,.016,.009,.006,.004,.003,.002,.001,.001];
+ const middle=[.22,.38,.48,.66,.69,.55,.39,.28,.20,.13,.08,.05,.03,.02,.01,.008];
+ const edge=[.045,.06,.085,.14,.24,.36,.49,.58,.59,.57,.45,.36,.32,.27,.20,.15];
+ return base.map((v,j)=>(v*low+middle[j]*mid*.70+edge[j]*high)*(j<3?1:.77+.23*Math.cos(a*(1+j%5)+j*.73))*(j<5?1:.45+.55*speed)*Math.pow(speed,.75));
+}
 const gong={
- ratios:[1,1.37,1.82,2.39,2.96,3.71,4.53,5.74,7.07,8.82,10.9,13.3],
- energy:new Float32Array(12),nodes:[],last:0,markerTime:0,
+ ratios:[1,1.49,2.03,2.76,3.58,4.63,6.07,7.86,10.24,12.91,16.72,21.37,27.4,34.8,43.3,52.1],
+ energy:new Float32Array(16),nodes:[],last:0,markerTime:0,friction:{},noise:null,
  ensure(){
   if(this.nodes.length||!audio.ctx)return;
   const c=audio.ctx;
   this.nodes=this.ratios.map((ratio,j)=>{
-   const o=c.createOscillator(),g=c.createGain();
-   o.frequency.value=72*ratio;g.gain.value=0;o.connect(g).connect(audio.master);o.start();
-   return {o,g};
+   const o=c.createOscillator(),g=c.createGain();o.frequency.value=84*ratio;g.gain.value=0;o.connect(g).connect(audio.master);o.start();return {o,g};
   });
+  this.noise=c.createBuffer(1,Math.floor(c.sampleRate*.16),c.sampleRate);
+  const data=this.noise.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1);
  },
- excite(x,y,v,kind='strike'){
-  const r=clamp(Math.hypot(x,y)/.72,0,1),a=Math.atan2(y,x);
-  const speed=clamp(v,.08,1),rub=kind==='rub';
-  for(let j=0;j<this.energy.length;j++){
-   const shape=j===0?1.1-r*.79:Math.abs(Math.cos((j%4+1)*a))*Math.abs(Math.sin((j%3+1)*r*Math.PI+.3*j));
-   const band=j===0?.78:(.12+.68*r+.25*speed)/(1+j*.21);
-   const added=shape*band*(rub?.10:Math.pow(speed,.8))*(j>4?(.35+.65*speed):1);
-   this.energy[j]=clamp(this.energy[j]+added,0,1.35);
-  }
+ transient(r,v){
+  if(!this.noise||audio.ctx?.state!=='running')return;
+  const c=audio.ctx,t=c.currentTime,src=c.createBufferSource(),f=c.createBiquadFilter(),g=c.createGain();
+  src.buffer=this.noise;f.type='bandpass';f.frequency.value=330+3000*Math.pow(r,1.4);f.Q.value=.8+r*1.5;
+  g.gain.setValueAtTime(Math.max(.0001,v*(.015+.18*r)),t);g.gain.exponentialRampToValueAtTime(.0001,t+.06+.06*r);
+  src.connect(f).connect(g).connect(audio.master);src.onended=()=>{src.disconnect();f.disconnect();g.disconnect();};src.start();
+ },
+ excite(x,y,v){
+  const r=clamp(Math.hypot(x,y)/.72,0,1),a=Math.atan2(y,x),speed=clamp(v,.08,1);
+  const weights=strikeWeights(r,a,speed);
+  for(let j=0;j<this.energy.length;j++)this.energy[j]=clamp(this.energy[j]+weights[j],0,1.5);
   this.markerTime=performance.now();
   if(gongMarker){gongMarker.position.set(x,y,.084);gongMarker.visible=!state.quiet;}
-  if(!rub)say(r<.26?'Echo · deep center':r<.73?'Echo · shimmering harmonics':'Echo · bright rim');
+  say(r<.26?'Echo · deep bloom':r<.73?'Echo · bronze harmonics':'Echo · silver-bright edge');
+  return r;
  },
- damp(amount=1){for(let j=0;j<this.energy.length;j++)this.energy[j]*=1-clamp(amount,0,1);},
+ makeFriction(id){
+  if(!audio.ctx||!this.noise)return null;
+  const c=audio.ctx,output=c.createGain();output.gain.value=0;output.connect(audio.master);
+  const voices=[1,1.503,2.011,2.73,3.83].map((ratio,j)=>{
+   const o=c.createOscillator(),g=c.createGain();o.type=j===0?'triangle':'sine';o.frequency.value=200*ratio;g.gain.value=[.48,.22,.14,.09,.07][j];o.connect(g).connect(output);o.start();return {o,g,ratio};
+  });
+  const src=c.createBufferSource(),filter=c.createBiquadFilter(),ng=c.createGain();src.buffer=this.noise;src.loop=true;filter.type='bandpass';filter.frequency.value=1200;filter.Q.value=2;ng.gain.value=.025;src.connect(filter).connect(ng).connect(output);src.start();
+  return this.friction[id]={voices,output,filter,ng,last:-Infinity,r:.5,speed:0,angle:0,amount:0};
+ },
+ rub(id,x,y,speed){
+  if(!audio.ctx||audio.ctx.state!=='running'){audio.unlock().then(ok=>{if(ok)this.ensure();}).catch(()=>{});return;}
+  this.ensure();const f=this.friction[id]||this.makeFriction(id);if(!f)return;
+  f.last=performance.now();f.r=clamp(Math.hypot(x,y)/.72,0,1);f.speed=clamp(speed,0,1.5);f.angle=Math.atan2(y,x);
+  if(gongMarker){gongMarker.position.set(x,y,.084);this.markerTime=f.last;}
+ },
+ stopRub(id){if(this.friction[id])this.friction[id].last=-Infinity;},
+ damp(amount=1){
+  const a=clamp(amount,0,1);for(let j=0;j<this.energy.length;j++)this.energy[j]*=1-a;
+  for(const f of Object.values(this.friction)){f.last=-Infinity;f.amount*=1-a;if(audio.ctx)f.output.gain.setTargetAtTime(0,audio.ctx.currentTime,.055);}
+ },
  tick(now){
   const dt=this.last?clamp((now-this.last)/1000,0,.1):0;this.last=now;
-  let total=0;
+  let total=0,rubbing=0;
   for(let j=0;j<this.energy.length;j++){
-   const e=this.energy[j];this.energy[j]=e*Math.exp(-dt*(.48+j*.16));
-   if(j<7&&e>.23)this.energy[j+1]=Math.min(1.35,this.energy[j+1]+e*dt*.065);
+   const e=this.energy[j];this.energy[j]=e*Math.exp(-dt*(.31+j*.155));
+   if(j<7&&e>.35)this.energy[j+1]=Math.min(1.5,this.energy[j+1]+e*dt*.05);
    total+=this.energy[j];
   }
   if(audio.ctx?.state==='running'&&this.nodes.length){
-   const c=audio.ctx,t=c.currentTime;
+   const t=audio.ctx.currentTime;
    this.nodes.forEach(({o,g},j)=>{
-    const e=this.energy[j];g.gain.setTargetAtTime(e*.11/(1+j*.10)/(1+total*.20),t,.045);
-    o.frequency.setTargetAtTime(72*this.ratios[j]*(1+Math.min(.013,e*.009)*(j%2?1:-1)),t,.12);
+    const e=this.energy[j];g.gain.setTargetAtTime(e*.16/(1+total*.17),t,.018+j*.0015);
+    o.frequency.setTargetAtTime(84*this.ratios[j]*(1+Math.min(.015,e*.010)*(j%2?1:-1)),t,.09);
    });
-  }
-  const active=total>.015&&!state.quiet;
-  for(let j=0;j<gongLines.length;j++){
-   const line=gongLines[j],e=this.energy[j%12];line.visible=active&&e>.025;
-   if(line.visible){line.material.opacity=Math.min(.55,e*.4);const pos=line.geometry.attributes.position;
-    for(let k=0;k<pos.count;k++){const a=k/pos.count*Math.PI*2,r=gongRings[j]*(1+.012*e*Math.sin(a*(j%5+2)+now*.006));pos.setXYZ(k,r*Math.cos(a),r*Math.sin(a),.065+.006*Math.sin(a*4+now*.005));}pos.needsUpdate=true;
+   for(const f of Object.values(this.friction)){
+    const active=now-f.last<170,goal=active?clamp((f.speed-.035)*1.7,.09,.85):0;
+    f.amount+=(goal-f.amount)*(1-Math.exp(-dt*(active?5:8)));
+    const pitch=154+f.r*300+Math.min(1,f.speed)*26+7*Math.sin(f.angle*3);
+    f.output.gain.setTargetAtTime(f.amount*.24,t,.055);
+    f.voices.forEach(({o,g,ratio},j)=>{
+     o.frequency.setTargetAtTime(pitch*ratio*(1+.0025*Math.sin(now*.004+j)),t,.065);
+     g.gain.setTargetAtTime([.48,.22,.14,.09,.07][j]*(j>1?.6+f.r*.8:1),t,.1);
+    });
+    f.filter.frequency.setTargetAtTime(850+2200*f.r,t,.08);f.ng.gain.setTargetAtTime(.02+.06*f.speed,t,.08);
+    rubbing+=f.amount;
+    if(active){const index=Math.min(10,2+Math.floor(f.r*8));this.energy[index]=Math.min(.70,this.energy[index]+dt*f.amount*.28);}
    }
   }
+  const active=(total+rubbing)>.015&&!state.quiet;
+  for(let j=0;j<gongLines.length;j++){
+   const line=gongLines[j],e=this.energy[j%16]+rubbing*.20;line.visible=active&&e>.025;
+   if(line.visible){line.material.opacity=Math.min(.65,e*.48);const pos=line.geometry.attributes.position;
+    for(let k=0;k<pos.count;k++){const a=k/pos.count*Math.PI*2,r=gongRings[j]*(1+.025*e*Math.sin(a*(j%5+2)+now*.006));pos.setXYZ(k,r*Math.cos(a),r*Math.sin(a),.065+.006*Math.sin(a*4+now*.005));}pos.needsUpdate=true;}
+  }
   if(gongMarker){gongMarker.visible=active&&now-this.markerTime<500;gongMarker.material.opacity=Math.max(0,.65*(1-(now-this.markerTime)/500));}
-  if(gongMaterial)gongMaterial.emissiveIntensity=state.quiet?.025:Math.min(.14,.025+total*.025);
+  if(gongMaterial)gongMaterial.emissiveIntensity=state.quiet?.025:Math.min(.16,.025+(total+rubbing)*.025);
  }
 };
-function gongHit(x,y,velocity=.6,kind='strike'){
- gong.excite(x,y,velocity,kind);
- audio.unlock().then(ok=>{if(ok)gong.ensure();}).catch(()=>say('Sound unavailable.'));
+function gongHit(x,y,velocity=.6){
+ const r=gong.excite(x,y,velocity);
+ audio.unlock().then(ok=>{if(ok){gong.ensure();gong.transient(r,velocity);}}).catch(()=>say('Sound unavailable.'));
 }
 function damp(){gong.damp();say('Echo · silence');}
 function makeBronze(){
@@ -303,7 +345,7 @@ AFRAME.registerComponent('court-hand',{
   const line=new T.LineSegments(geo,new T.LineBasicMaterial({color:0x80b8ad}));line.frustumCulled=false;this.root.add(line);
   this.ray=new T.Raycaster();this.ray.far=5;this.pinch=false;this.gongContact=false;this.palmSince=0;this.lastRub=0;
  },
- reset(){this.root.visible=false;this.previous=null;this.inside.clear();this.pinch=false;this.gongContact=false;this.palmSince=0;this.lastRub=0;},
+ reset(){this.root.visible=false;this.previous=null;this.inside.clear();this.pinch=false;this.gongContact=false;this.palmSince=0;this.lastRub=0;this.rubSpeed=0;this.rubContact=false;gong.stopRub(this.data.hand);},
  tick(t){
   const scene=this.el.sceneEl,xr=scene.renderer?.xr,session=xr?.getSession?.();
   const source=Array.from(session?.inputSources||[]).find(s=>s.handedness===this.data.hand&&s.hand);
@@ -327,7 +369,7 @@ AFRAME.registerComponent('court-hand',{
   const prev=this.previous,dt=clamp((t-this.last)/1000,.008,.08);
   const speed=prev?this.point.distanceTo(prev)/dt:0;
   const armed=!!prev&&!changed&&performance.now()-stationChanged>350&&speed<4;
-  if(changed){this.inside.clear();this.gongContact=false;this.palmSince=0;this.pinch=false;}
+  if(changed){this.inside.clear();this.gongContact=false;this.palmSince=0;this.pinch=false;this.rubContact=false;this.rubSpeed=0;gong.stopRub(this.data.hand);}
   if(station==='tide')for(let i=0;i<bars.length;i++){
    const local=bars[i].parentElement.object3D.worldToLocal(this.point.clone());
    const hit=Math.abs(local.x)<.065&&Math.abs(local.y)<.07&&Math.abs(local.z)<(.125-i*.0025);
@@ -340,14 +382,22 @@ AFRAME.registerComponent('court-hand',{
    const prior=prev?gongFace.object3D.worldToLocal(prev.clone()):q;
    const normalSpeed=(prior.z-q.z)/dt,tangent=Math.hypot(q.x-prior.x,q.y-prior.y)/dt;
    if(contact&&!this.gongContact&&armed&&normalSpeed>.055)gongHit(q.x,q.y,clamp(.25+normalSpeed*.4,.24,.95));
-   if(contact&&this.gongContact&&armed&&tangent>.15&&Math.abs(normalSpeed)<.45&&t-this.lastRub>95){gongHit(q.x,q.y,clamp(tangent*.35,.18,.65),'rub');this.lastRub=t;}
    this.gongContact=contact;
+   // A forgiving friction band with hysteresis. Smooth speed rather than requiring a perfect planar swipe.
+   const rubBand=radius<.75&&q.z>(this.rubContact?-.10:-.065)&&q.z<(this.rubContact?.18:.145);
+   this.rubContact=rubBand;
+   this.rubSpeed=(this.rubSpeed||0)*.68+Math.min(tangent,1.7)*.32;
+   if(rubBand&&armed&&this.rubSpeed>.055){
+    gong.rub(this.data.hand,q.x,q.y,this.rubSpeed);
+    if(t-this.lastRub>600){say('Echo · singing bronze');this.lastRub=t;}
+   }else gong.stopRub(this.data.hand);
+   // Retain the palm detection and damping behavior verified on Quest.
    if(this.valid[11]){
     const palm=this.joints[0].clone().lerp(this.joints[11],.65);rig.localToWorld(palm);gongFace.object3D.worldToLocal(palm);
     const onPalm=Math.hypot(palm.x,palm.y)<.67&&palm.z>-.02&&palm.z<.105&&speed<.20;
     if(onPalm&&armed){if(!this.palmSince)this.palmSince=t;if(t-this.palmSince>380)gong.damp(Math.min(.85,dt*12));}else this.palmSince=0;
    }
-  }
+  }else gong.stopRub(this.data.hand);
   // Pinch only navigates or selects stones/damp. Instrument contact remains direct.
   const pinched=this.valid[4]&&this.joints[4].distanceTo(this.joints[9])<(this.pinch?.032:.022);
   if(pinched&&!this.pinch&&armed){
@@ -373,9 +423,14 @@ document.addEventListener('DOMContentLoaded',()=>{
  const scene=document.querySelector('a-scene');
  $('enter').onclick=async()=>{try{audio.unlock().catch(()=>{});await scene.enterVR();}catch(e){say('VR could not start. Use Quest Browser over HTTPS.');}};
  document.querySelectorAll('[data-place]').forEach(b=>b.onclick=()=>go(b.dataset.place));
- $('gongtest').onclick=()=>gongHit(0,0,.55);$('gongrim').onclick=()=>gongHit(.58,.16,.7);$('damp').onclick=damp;
+ $('gongtest').onclick=()=>gongHit(0,0,.65);$('gongrim').onclick=()=>gongHit(.68,0,.65);$('damp').onclick=damp;
+ let frictionTimer=null;const demo=$('gongrub');
+ const stopDemo=()=>{clearInterval(frictionTimer);frictionTimer=null;gong.stopRub('demo');};
+ demo.addEventListener('pointerdown',e=>{e.preventDefault();if(frictionTimer)return;demo.setPointerCapture(e.pointerId);audio.unlock().then(ok=>{if(ok&&frictionTimer)gong.ensure();}).catch(()=>{});let a=0;frictionTimer=setInterval(()=>{a+=.09;gong.rub('demo',.59*Math.cos(a),.59*Math.sin(a),.42);},35);say('Echo · friction demonstration');});
+ ['pointerup','pointercancel','lostpointercapture'].forEach(type=>demo.addEventListener(type,stopDemo));
+ window.addEventListener('blur',stopDemo);
  scene.addEventListener('enter-vr',()=>{$('hud').hidden=true;});scene.addEventListener('exit-vr',()=>{$('hud').hidden=false;});
- document.addEventListener('visibilitychange',()=>{if(audio.ctx){if(document.hidden)audio.setVolume(0);else audio.setVolume(state.volume);}});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){stopDemo();gong.damp();}if(audio.ctx){if(document.hidden)audio.setVolume(0);else audio.setVolume(state.volume);}});
 });
 })();
 </script></head>
@@ -392,5 +447,5 @@ document.addEventListener('DOMContentLoaded',()=>{
 <a-entity court-hand="hand:right"></a-entity>
 </a-entity>
 </a-scene>
-<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SANCTUARY v0.3.1</small><h1>Spiral Court</h1><div id="body"><p>Three connected courts. Fifteen ascending tones. Sound becomes water.</p><nav><button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button></nav><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: use controller rays or point and pinch court plaques. Touch Tide or the gong with your index finger; sweep the gong for friction tones and rest your palm to damp. Garden stones use ray or pinch. Stay stationary in a clear play area.</p></div></main>
+<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SANCTUARY v0.3.2</small><h1>Spiral Court</h1><div id="body"><p>Three connected courts. Fifteen ascending tones. Sound becomes water.</p><nav><button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button></nav><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="gongrub" style="touch-action:none">Hold: rub</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: use controller rays or point and pinch court plaques. Touch Tide or the gong with your index finger; sweep the gong for friction tones and rest your palm to damp. Garden stones use ray or pinch. Stay stationary in a clear play area.</p></div></main>
 </body></html>
