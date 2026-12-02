@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spiral Court · Sanctuary v0.4</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Elemental Playground · Sanctuary v0.6</title>
 <script src="../v0.1/vendor/aframe-v1.7.1.min.js"></script>
-<script src="watersmith.js"></script>
+<script src="elemental-playground.js?v=060"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#071c23;color:#e5fcf4;font:15px system-ui}#hud{position:fixed;z-index:3;left:12px;top:12px;max-width:min(390px,calc(100% - 24px));background:#091d25e8;border:1px solid #48736d;border-radius:16px;padding:14px;box-shadow:0 4px 24px #0005}h1{font-size:24px;margin:3px 0}small{color:#9ebdb9}p{margin:7px 0}button{color:#ecfff5;background:#163d43;border:1px solid #4d8b84;border-radius:9px;padding:9px;cursor:pointer}button:focus-visible{outline:3px solid white}#keys{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:8px 0}#keys button{padding:9px 3px}#status{min-height:2.5em;color:#bce9df}#hud[hidden]{display:none}label{display:flex;align-items:center;gap:6px}input[type=range]{width:100px}#note{font-size:12px}#collapse{float:right}#body[hidden]{display:none}
 </style>
@@ -193,6 +193,13 @@ function gongHit(x,y,velocity=.6){
  audio.unlock().then(ok=>{if(ok){gong.ensure();gong.transient(r,velocity);}}).catch(()=>say('Sound unavailable.'));
 }
 function damp(){gong.damp();say('Echo · silence');}
+// Read-only world data and limited water event hooks for the separate elemental module.
+window.WatersmithWorld=Object.freeze({
+ station:()=>station, quiet:()=>state.quiet,
+ energy:()=>gong.energy.reduce((sum,v)=>sum+v,0),
+ ripple:(x,z,strength)=>{if(!state.quiet)wave(x,z,strength);},
+ garden:charge=>{for(const e of plantLights)e.setAttribute('material','emissiveIntensity',.12+Math.min(1,charge)*.55);}
+});
 // Shared texture assets: generated once, then reused by all fifteen keys.
 // Albedo is sRGB; height and roughness are linear data.
 function materialMaps(w,h,paint){
@@ -547,5 +554,5 @@ document.addEventListener('DOMContentLoaded',()=>{
 <a-entity court-hand="hand:right"></a-entity>
 </a-entity>
 </a-scene>
-<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SANCTUARY v0.4</small><h1>Spiral Court</h1><div id="body"><p>Three connected courts. Fifteen ascending tones. Sound becomes water.</p><nav><button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button></nav><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="gongrub" style="touch-action:none">Hold: rub</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: use controller rays or point and pinch court plaques. Touch Tide or the gong with your index finger; sweep the gong for friction tones and rest your palm to damp. Garden stones use ray or pinch. Stay stationary in a clear play area.</p></div></main>
+<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SANCTUARY v0.6</small><h1>Spiral Court</h1><div id="body"><p>Three connected courts. Summon and pour water, combine orbs, and explore the new garden workbenches.</p><nav><button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button></nav><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="gongrub" style="touch-action:none">Hold: rub</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: use controller rays or point and pinch court plaques. Touch Tide or the gong with your index finger; sweep the gong for friction tones and rest your palm to damp. Garden stones use ray or pinch. Stay stationary in a clear play area.</p></div></main>
 </body></html>
