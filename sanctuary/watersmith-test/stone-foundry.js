@@ -27,7 +27,7 @@ function stoneMesh(hull,i,texture){
  return new T.Mesh(g,new T.MeshStandardMaterial({map:texture,bumpMap:texture,bumpScale:.002,roughness:.91,vertexColors:true}));
 }
 function distanceToHull(stone,world){
- const p=stone.m.worldToLocal(world.clone()),h=stone.hull,near=Infinity,inside=true;
+ const p=stone.m.worldToLocal(world.clone()),h=stone.hull;let near=Infinity,inside=true;
  for(const f of h.faces){const a=h.points[f[0]],b=h.points[f[1]],c=h.points[f[2]],tri=new T.Triangle(a,b,c);
   const n=tri.getNormal(V());if(n.dot(p.clone().sub(a))>0)inside=false;
   near=Math.min(near,tri.closestPointToPoint(p,V()).distanceTo(p));
