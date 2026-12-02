@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spiral Court · Sanctuary v0.3.2</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spiral Court · Sanctuary v0.4</title>
 <script src="../v0.1/vendor/aframe-v1.7.1.min.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#071c23;color:#e5fcf4;font:15px system-ui}#hud{position:fixed;z-index:3;left:12px;top:12px;max-width:min(390px,calc(100% - 24px));background:#091d25e8;border:1px solid #48736d;border-radius:16px;padding:14px;box-shadow:0 4px 24px #0005}h1{font-size:24px;margin:3px 0}small{color:#9ebdb9}p{margin:7px 0}button{color:#ecfff5;background:#163d43;border:1px solid #4d8b84;border-radius:9px;padding:9px;cursor:pointer}button:focus-visible{outline:3px solid white}#keys{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:8px 0}#keys button{padding:9px 3px}#status{min-height:2.5em;color:#bce9df}#hud[hidden]{display:none}label{display:flex;align-items:center;gap:6px}input[type=range]{width:100px}#note{font-size:12px}#collapse{float:right}#body[hidden]{display:none}
@@ -192,17 +192,96 @@ function gongHit(x,y,velocity=.6){
  audio.unlock().then(ok=>{if(ok){gong.ensure();gong.transient(r,velocity);}}).catch(()=>say('Sound unavailable.'));
 }
 function damp(){gong.damp();say('Echo · silence');}
-function makeBronze(){
- const canvas=document.createElement('canvas');canvas.width=512;canvas.height=256;const c=canvas.getContext('2d');
- let seed=12345;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
- // Lathe UV: circumferential machining, warm hammered bronze, darker rolled rim.
- const image=c.createImageData(512,256);
- for(let y=0;y<256;y++)for(let x=0;x<512;x++){const i=(y*512+x)*4,v=y/255;
-  const band=9*Math.sin(v*190)+5*Math.sin(v*520),hammer=8*Math.sin(x*.09+v*60)*Math.cos(v*140-x*.024),noise=(rnd()-.5)*18;
-  const patina=18*Math.exp(-Math.pow((v-.44)/.16,2));const dark=27*Math.exp(-Math.pow((v-.5)/.055,2));const b=band+hammer+noise-dark;
-  image.data[i]=clamp(156+b-patina,0,255);image.data[i+1]=clamp(113+b+patina*.3,0,255);image.data[i+2]=clamp(65+b+patina*.7,0,255);image.data[i+3]=255;
+// Shared texture assets: generated once, then reused by all fifteen keys.
+// Albedo is sRGB; height and roughness are linear data.
+function materialMaps(w,h,paint){
+ const channels=[0,1,2].map(()=>{const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');return {canvas,ctx,image:ctx.createImageData(w,h)};});
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const v=paint(x,y,w,h),i=(y*w+x)*4;
+  for(let j=0;j<3;j++){
+   const a=channels[j].image.data,p=j===0?v.slice(0,3):[v[j+2],v[j+2],v[j+2]];
+   a[i]=clamp(p[0],0,255);a[i+1]=clamp(p[1],0,255);a[i+2]=clamp(p[2],0,255);a[i+3]=255;
+  }
  }
- c.putImageData(image,0,0);const tex=new T.CanvasTexture(canvas);tex.colorSpace=T.SRGBColorSpace;return tex;
+ return channels.map(({canvas,ctx,image},i)=>{
+  ctx.putImageData(image,0,0);const t=new T.CanvasTexture(canvas);
+  if(i===0)t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;return t;
+ });
+}
+function hash(x,y){let n=Math.imul(x|0,374761393)+Math.imul(y|0,668265263);n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295;}
+function noise(x,y){const ix=Math.floor(x),iy=Math.floor(y);let u=x-ix,v=y-iy;u=u*u*(3-2*u);v=v*v*(3-2*v);const a=hash(ix,iy),b=hash(ix+1,iy),c=hash(ix,iy+1),d=hash(ix+1,iy+1);return (a+(b-a)*u)*(1-v)+(c+(d-c)*u)*v;}
+function makeBronze(){
+ const maps=materialMaps(768,768,(x,y,w,h)=>{
+  const u=x/w,v=y/h,px=(u-.5)*2,py=(v-.5)*2,r=Math.hypot(px,py);
+  const hx=u*46,hy=v*46,ix=Math.floor(hx),iy=Math.floor(hy);
+  let nearest=10;
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+   const a=ix+dx,b=iy+dy,cx=a+.16+.68*hash(a,b),cy=b+.16+.68*hash(a+89,b-67);
+   nearest=Math.min(nearest,Math.hypot(hx-cx,hy-cy));
+  }
+  const dent=1-Math.exp(-nearest*nearest*5.6);
+  const coarse=noise(u*9,v*9),fine=noise(u*100,v*100),micro=hash(x,y)-.5;
+  const machining=Math.sin(r*420+coarse*1.4)*.65+Math.sin(r*1100)*.35;
+  const patina=clamp((noise(u*13+27,v*13)-.46)*2.8,0,1)*(.22+.70*Math.min(1,r));
+  const wear=Math.exp(-Math.pow((r-.94)/.037,2))*.8+Math.exp(-Math.pow(r/.18,2))*.32;
+  const shade=(coarse-.5)*37+(fine-.5)*16+machining*5+(dent-.5)*15+micro*7+wear*19;
+  return [172+shade-patina*61,123+shade-patina*18,67+shade+patina*13,
+   130+dent*72+machining*6+(fine-.5)*18+micro*5,
+   85+patina*88+(coarse-.5)*43-wear*36];
+ });
+ return {map:maps[0],bumpMap:maps[1],roughnessMap:maps[2]};
+}
+function makeEbony(){
+ const maps=materialMaps(384,768,(x,y,w,h)=>{
+  const u=x/w,v=y/h,warp=noise(u*5,v*3)*.10+Math.sin(v*9+u*3)*.012;
+  const g=(u+warp)*32,grain=Math.sin(g*6.283)+.28*Math.sin(g*15.2+noise(u*8,v*6)*3);
+  const pores=noise(u*160,v*15),fiber=noise(u*65+4,v*7),fine=hash(x,y)-.5;
+  const streak=Math.pow(Math.max(0,grain*.75+.1),2),shade=streak*18+(fiber-.5)*14+(pores-.5)*9+fine*5;
+  return [31+shade,25+shade*.82,20+shade*.67,128+streak*36+(pores-.5)*28+fine*8,111+(fiber-.5)*50+streak*15];
+ });
+ return {map:maps[0],bumpMap:maps[1],roughnessMap:maps[2]};
+}
+function carvedKey(length){
+ const w=.115,d=length,shape=new T.Shape();
+ // An asymmetric leaf-like carved blank, with small bevels instead of box edges.
+ shape.moveTo(-w*.34,-d*.49);
+ shape.bezierCurveTo(-w*.53,-d*.37,-w*.50,-d*.13,-w*.48,d*.10);
+ shape.bezierCurveTo(-w*.49,d*.35,-w*.34,d*.46,-w*.10,d*.49);
+ shape.bezierCurveTo(w*.16,d*.53,w*.40,d*.39,w*.46,d*.18);
+ shape.bezierCurveTo(w*.53,-d*.08,w*.45,-d*.35,w*.33,-d*.49);
+ shape.quadraticCurveTo(0,-d*.54,-w*.34,-d*.49);
+ const g=new T.ExtrudeGeometry(shape,{depth:.044,bevelEnabled:true,bevelSize:.008,bevelThickness:.008,bevelSegments:2,curveSegments:6,steps:1});
+ g.rotateX(-Math.PI/2);g.translate(0,-.022,0);
+ const p=g.attributes.position,uv=g.attributes.uv;
+ for(let i=0;i<p.count;i++)uv.setXY(i,.5+p.getX(i)/.13,.5+p.getZ(i)/(d+.025));
+ uv.needsUpdate=true;g.computeVertexNormals();return g;
+}
+function applyWood(bar,maps,length){
+ const apply=()=>{
+  const mesh=bar.getObject3D('mesh');if(!mesh||mesh.userData.carved)return;
+  mesh.userData.carved=true;mesh.geometry=carvedKey(length);
+  const m=mesh.material;Object.assign(m,maps,{bumpScale:.0023,roughness:.84,metalness:0,envMapIntensity:.72});m.color.set(0xffffff);m.needsUpdate=true;
+ };
+ bar.addEventListener('object3dset',apply);apply();
+}
+function carveVein(root,length,color,index){
+ const pts=[];for(let k=0;k<=12;k++){const u=k/12;pts.push(new T.Vector3(.004*Math.sin(u*15+index)+.003*Math.sin(u*31),.0305,(u-.5)*length*.75));}
+ const curve=new T.CatmullRomCurve3(pts);
+ const dark=new T.Mesh(new T.TubeGeometry(curve,16,.004,5,false),new T.MeshStandardMaterial({color:0x090e0e,roughness:.9}));
+ const line=new T.Mesh(new T.TubeGeometry(curve,16,.0018,5,false),new T.MeshStandardMaterial({color:new T.Color(color),emissive:new T.Color(color),emissiveIntensity:.30,roughness:.45}));
+ dark.position.y=-.001;line.position.y=.001;root.object3D.add(dark,line);
+}
+function setCoastalEnvironment(scene,material){
+ const load=()=>{
+  new T.TextureLoader().load('../v0.1/assets/ocean-lookout.jpg',tex=>{
+   tex.colorSpace=T.SRGBColorSpace;tex.mapping=T.EquirectangularReflectionMapping;
+   // Three.js prefilters equirectangular environment maps for PBR reflections.
+   scene.object3D.environment=tex;
+   if('environmentIntensity' in scene.object3D)scene.object3D.environmentIntensity=.85;
+   material.uniforms.coast.value=tex;material.uniforms.hasCoast.value=1;
+  },undefined,()=>console.warn('Coastal reflection image unavailable; using fallback water lighting.'));
+ };
+ if(scene.hasLoaded)load();else scene.addEventListener('loaded',load,{once:true});
 }
 function strike(i,velocity=.55,position=.4){
  if(!positions[i])return;
@@ -270,14 +349,12 @@ AFRAME.registerComponent('tide-lab',{
  }
  gongFace=entity(world,'a-entity',{position:gx+' '+gy+' '+gz,class:'playable'});
  const profile=[[0,-.044],[.10,-.05],[.28,-.048],[.53,-.05],[.69,-.075],[.73,-.06],[.745,-.027],[.745,.012],[.727,.035],[.69,.043],[.54,.028],[.36,.024],[.20,.037],[.12,.058],[.065,.076],[0,.081]].map(p=>new T.Vector2(...p));
- const geom=new T.LatheGeometry(profile,96);geom.rotateX(Math.PI/2);
- gongMaterial=new T.MeshStandardMaterial({map:makeBronze(),color:0xffffff,metalness:.52,roughness:.44,emissive:0x88683b,emissiveIntensity:.025,side:T.DoubleSide});
+ const geom=new T.LatheGeometry(profile,112);geom.rotateX(Math.PI/2);
+ const gp=geom.attributes.position,guv=geom.attributes.uv;
+ for(let i=0;i<gp.count;i++)guv.setXY(i,.5+gp.getX(i)/1.51,.5+gp.getY(i)/1.51);guv.needsUpdate=true;
+ gongMaterial=new T.MeshStandardMaterial({...makeBronze(),color:0xffffff,metalness:.84,roughness:.85,bumpScale:.0036,envMapIntensity:1.15,emissive:0x88683b,emissiveIntensity:.025,side:T.DoubleSide});
  gongMesh=new T.Mesh(geom,gongMaterial);gongFace.setObject3D('mesh',gongMesh);
- // Thin subdued machining rings and temporary modal patterns, not permanent neon decoration.
- for(const r of [.20,.34,.48,.60,.69]){
-  const pts=Array.from({length:96},(_,i)=>{const a=i*Math.PI*2/96;return new T.Vector3(r*Math.cos(a),r*Math.sin(a),.047);});
-  const ring=new T.LineLoop(new T.BufferGeometry().setFromPoints(pts),new T.LineBasicMaterial({color:0x5c482c,transparent:true,opacity:.38}));gongFace.object3D.add(ring);
- }
+ // Circular machining marks now live in the bronze texture itself; only resonance patterns float above it.
  for(let j=0;j<8;j++){
   const r=.15+j*.076;gongRings.push(r);
   const pts=Array.from({length:64},(_,i)=>{const a=i*Math.PI*2/64;return new T.Vector3(r*Math.cos(a),r*Math.sin(a),.065);});
@@ -299,29 +376,49 @@ AFRAME.registerComponent('tide-lab',{
  }
  for(let j=0;j<36;j++){const mesh=new T.Mesh(new T.SphereGeometry(.014,6,5),new T.MeshBasicMaterial({color:0x64e8dc}));mesh.visible=false;world.object3D.add(mesh);drops.push({mesh,active:false});}
  
- entity(world,'a-cylinder',{position:'0 .07 -.7',radius:1.37,height:.12,color:'#263b3c',segmentsRadial:64});
- // Water plane computes signed wave interference instead of independent sprite ripples.
+ entity(world,'a-cylinder',{position:'0 .07 -.7',radius:1.37,height:.12,material:'src:url('+stone+');repeat:3 2;color:#566461;roughness:.88',segmentsRadial:64});
+ const rim=new T.Mesh(new T.TorusGeometry(1.335,.032,8,64),new T.MeshStandardMaterial({color:0x777467,metalness:.35,roughness:.57,envMapIntensity:.65}));
+ rim.rotation.x=-Math.PI/2;rim.position.set(0,.135,-.7);world.object3D.add(rim);
+ // One reflective water surface: environmental reflection and analytic wave slope,
+ // with the original eight-source interference model preserved.
  const plane=new T.Mesh(new T.CircleGeometry(1.30,64),new T.ShaderMaterial({
- uniforms:{time:{value:0},sources:{value:Array.from({length:8},()=>new T.Vector4(0,0,-100,0))}},
- vertexShader:'varying vec2 p; void main(){p=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
- fragmentShader:'precision mediump float; varying vec2 p; uniform float time; uniform vec4 sources[8]; void main(){float w=0.0;for(int i=0;i<8;i++){vec4 s=sources[i];float age=time-s.z;float d=length(p-s.xy);float front=d-age*.62;float env=exp(-front*front*32.0)*exp(-max(age,0.0)*.85)*step(0.0,age);w+=sin(front*32.0)*env*s.w;}vec3 base=vec3(.025,.13,.16);vec3 col=base+vec3(.07,.46,.44)*abs(w)+vec3(.12,.20,.15)*max(w,0.0);gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);}'
+ uniforms:{time:{value:0},sources:{value:Array.from({length:8},()=>new T.Vector4(0,0,-100,0))},coast:{value:null},hasCoast:{value:0},quiet:{value:0}},
+ vertexShader:'varying vec2 p; varying vec3 wp; void main(){p=position.xy;wp=(modelMatrix*vec4(position,1.0)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+ fragmentShader:`precision mediump float; varying vec2 p;varying vec3 wp;uniform float time;uniform vec4 sources[8];uniform sampler2D coast;uniform float hasCoast;uniform float quiet;
+ void main(){
+ float w=0.0;vec2 slope=vec2(0.0);
+ for(int i=0;i<8;i++){vec4 s=sources[i];float age=time-s.z;vec2 delta=p-s.xy;float d=length(delta);float front=d-age*.62;
+ float env=exp(-front*front*32.0)*exp(-max(age,0.0)*.85)*step(0.0,age)*s.w;
+ float sn=sin(front*32.0);w+=sn*env;slope+=(32.0*cos(front*32.0)-64.0*front*sn)*env*delta/max(d,.025)*.004;
+ }
+ float phase=time*.42*(1.0-quiet);slope+=vec2(cos(p.x*12.0+p.y*5.0+phase),sin(p.y*14.0-p.x*4.0+phase*.8))*.014*(1.0-quiet);
+ vec3 n=normalize(vec3(-slope.x,1.0,slope.y));vec3 v=normalize(cameraPosition-wp);vec3 rr=reflect(-v,n);
+ vec2 uv=vec2(atan(rr.z,rr.x)*.15915494+.5,asin(clamp(rr.y,-1.0,1.0))*.31830989+.5);
+ vec3 sky=mix(vec3(.21,.32,.36),texture2D(coast,uv).rgb,hasCoast);
+ float fresnel=.11+.70*pow(1.0-max(0.0,dot(n,v)),4.0);
+ float radial=length(p)/1.3;vec3 deep=mix(vec3(.035,.13,.15),vec3(.09,.23,.23),smoothstep(.68,1.0,radial));
+ vec3 col=mix(deep,sky,fresnel*.8)+vec3(.04,.38,.34)*abs(w)+vec3(.06,.12,.10)*max(w,0.0);
+ gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);
+ }`
  }));
  plane.rotation.x=-Math.PI/2;plane.position.set(0,.135,-.7);world.object3D.add(plane);poolMaterial=plane.material;
+ setCoastalEnvironment(world.sceneEl,poolMaterial);
+ const ebony=makeEbony();
  for(let i=0;i<notes.length;i++){
   const angle=-1.65+i*.52,r=1.02-i*.047,x=r*Math.sin(angle),z=-.90+r*Math.cos(angle);
   const y=.88+i*.049;
   positions.push(new T.Vector3(x,y,z));
   const root=entity(world,'a-entity',{position:x+' '+y+' '+z,rotation:'0 '+(-angle*180/Math.PI)+' 0'});
-  const bar=entity(root,'a-box',{width:.115,height:.065,depth:.23-i*.005,material:'src:url(../v0.1/assets/wood_planks.jpg);color:#343a36;roughness:.83;metalness:.05;emissive:'+colors[i%4]+';emissiveIntensity:.12',class:'playable'});
+  const bar=entity(root,'a-box',{width:.115,height:.065,depth:.23-i*.005,material:'color:#ffffff;roughness:.84;metalness:0;emissive:'+colors[i%4]+';emissiveIntensity:.12',class:'playable'});
   bars.push(bar);bar.addEventListener('click',()=>strike(i,.55,.5));
-  entity(root,'a-box',{position:'0 .035 0',width:.012,height:.005,depth:.18-i*.004,material:'shader:flat;color:'+colors[i%4]});
+  applyWood(bar,ebony,.23-i*.005);carveVein(root,.23-i*.005,colors[i%4],i);
   entity(root,'a-text',{value:labels[i],position:'0 .12 0',align:'center',width:.65,color:colors[i%4]});
  }
  core=entity(world,'a-icosahedron',{position:'0 .62 -1.07',radius:.115,detail:1,material:'color:#1a6b69;emissive:#33dbbb;emissiveIntensity:.25;metalness:.5;roughness:.25'});
  plaque=entity(world,'a-entity',{position:'0 2.38 -2.46',text:'value:Spiral Court | Fractured Tide;align:center;width:2.4;color:#d7f6ec;wrapCount:36'});
  },
  tick(){
- gong.tick(performance.now());if(!poolMaterial)return;const now=performance.now()/1000;poolMaterial.uniforms.time.value=now;
+ gong.tick(performance.now());if(!poolMaterial)return;const now=performance.now()/1000;poolMaterial.uniforms.time.value=now;poolMaterial.uniforms.quiet.value=state.quiet?1:0;
  for(const d of drops){if(!d.active)continue;const age=now-d.t;const y=d.y-.06-1.65*age*age;if(state.quiet||y<.14){d.active=false;d.mesh.visible=false;}else d.mesh.position.set(d.x,y,d.z);}
  
  for(let i=0;i<8;i++){const w=waves[i];poolMaterial.uniforms.sources.value[i].set(w?w.x:0,w?-(w.z+.7):0,w?w.t:-100,w?w.a:0);}
@@ -437,8 +534,9 @@ document.addEventListener('DOMContentLoaded',()=>{
 <body>
 <a-scene renderer="antialias:true;colorManagement:true" webxr="referenceSpaceType:local-floor;optionalFeatures:hand-tracking" xr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false">
 <a-sky src="../v0.1/assets/ocean-lookout.jpg" radius="100"></a-sky>
-<a-entity light="type:hemisphere;color:#d5efe9;groundColor:#475655;intensity:1.5"></a-entity>
-<a-entity light="type:directional;color:#ffefce;intensity:1.3" position="-3 5 -2"></a-entity>
+<a-entity light="type:hemisphere;color:#d5efe9;groundColor:#475655;intensity:1.05"></a-entity>
+<a-entity light="type:directional;color:#ffefce;intensity:1.35" position="-3 5 -2"></a-entity>
+<a-entity light="type:directional;color:#c2dbe2;intensity:.45" position="3 2 4"></a-entity>
 <a-entity tide-lab></a-entity>
 <a-entity id="rig"><a-camera position="0 1.6 0" wasd-controls="enabled:false" cursor="rayOrigin:mouse" raycaster="objects:.playable"></a-camera>
 <a-entity laser-controls="hand:left" raycaster="objects:.playable;far:5"></a-entity>
@@ -447,5 +545,5 @@ document.addEventListener('DOMContentLoaded',()=>{
 <a-entity court-hand="hand:right"></a-entity>
 </a-entity>
 </a-scene>
-<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SANCTUARY v0.3.2</small><h1>Spiral Court</h1><div id="body"><p>Three connected courts. Fifteen ascending tones. Sound becomes water.</p><nav><button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button></nav><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="gongrub" style="touch-action:none">Hold: rub</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: use controller rays or point and pinch court plaques. Touch Tide or the gong with your index finger; sweep the gong for friction tones and rest your palm to damp. Garden stones use ray or pinch. Stay stationary in a clear play area.</p></div></main>
+<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SANCTUARY v0.4</small><h1>Spiral Court</h1><div id="body"><p>Three connected courts. Fifteen ascending tones. Sound becomes water.</p><nav><button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button></nav><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="gongrub" style="touch-action:none">Hold: rub</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: use controller rays or point and pinch court plaques. Touch Tide or the gong with your index finger; sweep the gong for friction tones and rest your palm to damp. Garden stones use ray or pinch. Stay stationary in a clear play area.</p></div></main>
 </body></html>
