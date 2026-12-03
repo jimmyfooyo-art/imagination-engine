@@ -55,8 +55,8 @@ AFRAME.registerComponent('grand-sanctuary',{
   box(3.45,.46,3.95,floor,-5.62,-.23,9.90);
   box(.76,.46,1.36,floor,-4.0,-.23,9.5);
   wall(8.4,3.85,0,1.94,12.46);
-  wall(2.74,3.85,-4.08,1.94,7.68,Math.PI/2);
-  wall(2.76,3.85,-4.08,1.94,11.05,Math.PI/2);
+  wall(2.50,3.85,-4.08,1.94,7.55,Math.PI/2);
+  wall(2.22,3.85,-4.08,1.94,11.33,Math.PI/2);
   wall(8.4,6.3,0,3.8,9.32,0,true);
   wall(3.25,3.6,-2.56,1.8,6.29);
   wall(3.25,3.6,2.56,1.8,6.29);
@@ -98,7 +98,7 @@ AFRAME.registerComponent('grand-sanctuary',{
   // Subdued lighting integrated into the building.
   const lamp=(x,y,z,color,intensity,distance)=>{const l=new T.PointLight(color,intensity,distance,2);l.position.set(x,y,z);this.root.add(l);};
   lamp(-2.6,3.15,9.1,0xffcc87,11,7);lamp(-5.7,2.5,9.8,0xffc381,5,5);
-  this.el.sceneEl.addEventListener('loaded',()=>{});
+
  },
  tick(t,delta){if(this.doorOpen&&this.doorProgress<1){this.doorProgress=Math.min(1,this.doorProgress+(delta||16)/850);const f=this.doorProgress*this.doorProgress*(3-2*this.doorProgress);this.door.object3D.position.y=1.38+f*2.9;this.sigil.position.y=1.23+f*2.9;}},
  traversable(){return this.doorProgress>.93;}
