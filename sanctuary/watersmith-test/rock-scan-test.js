@@ -15,7 +15,7 @@ AFRAME.registerComponent('rock-scan-test',{
    this.status('Rock Face 01 loaded: '+Math.round(tris).toLocaleString()+' triangles. Turn around from arrival to inspect.');
   });
   this.model.addEventListener('model-error',()=>{this.loaded=false;this.model.object3D.visible=false;this.showWall(true);this.status('Could not load model. Select the local extracted glTF files.');});
-  this.onReady=()=>{const input=document.getElementById('scan-files');if(input)input.onchange=()=>this.fromFiles(Array.from(input.files));const retry=document.getElementById('scan-retry');if(retry)retry.onclick=()=>this.remote();const rotate=document.getElementById('scan-rotate');if(rotate)rotate.onclick=()=>{this.yaw+=Math.PI/2;if(this.loaded)this.fit(this.model.getObject3D('mesh'));};this.remote();};
+  this.onReady=()=>{const input=document.getElementById('scan-files');if(input)input.onchange=()=>this.fromFiles(Array.from(input.files));const folder=document.getElementById('scan-folder');if(folder)folder.onchange=()=>this.fromFiles(Array.from(folder.files));const retry=document.getElementById('scan-retry');if(retry)retry.onclick=()=>this.remote();const rotate=document.getElementById('scan-rotate');if(rotate)rotate.onclick=()=>{this.yaw+=Math.PI/2;if(this.loaded)this.fit(this.model.getObject3D('mesh'));};this.remote();};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',this.onReady,{once:true});else this.onReady();
  },
  showWall(visible){document.querySelector('[grand-sanctuary]')?.components['grand-sanctuary']?.root?.traverse(o=>{if(o.userData.scanReplacement)o.visible=visible;});},
@@ -28,7 +28,7 @@ AFRAME.registerComponent('rock-scan-test',{
   b=new T.Box3().setFromObject(mesh);o.position.set(-(b.min.x+b.max.x)/2,-b.min.y-.10,12.28-b.min.z);o.updateMatrixWorld(true);o.visible=true;
  },
  reset(){this.loaded=false;this.showWall(true);this.model.object3D.visible=false;this.model.removeAttribute('gltf-model');for(const u of this.urls)URL.revokeObjectURL(u);this.urls=[];},
- setJSON(json){const u=URL.createObjectURL(new Blob([JSON.stringify(json)],{type:'model/gltf+json'}));this.urls.push(u);this.model.setAttribute('gltf-model',u);},
+ setJSON(json){const u=URL.createObjectURL(new Blob([JSON.stringify(json)],{type:'model/gltf+json'}));this.urls.push(u);this.model.setAttribute('gltf-model','url('+u+')');},
  async remote(){
   const token=this.token=(this.token||0)+1;this.reset();this.status('Requesting official 1K Rock Face 01...');
   try{
@@ -42,7 +42,7 @@ AFRAME.registerComponent('rock-scan-test',{
   const token=this.token=(this.token||0)+1;this.reset();
   try{
    const model=files.find(f=>/\.gltf$/i.test(f.name))||files.find(f=>/\.glb$/i.test(f.name));if(!model)throw Error('Select the extracted .gltf or .glb along with dependencies.');
-   if(/\.glb$/i.test(model.name)){const u=URL.createObjectURL(model);this.urls.push(u);this.model.setAttribute('gltf-model',u);return;}
+   if(/\.glb$/i.test(model.name)){const u=URL.createObjectURL(model);this.urls.push(u);this.model.setAttribute('gltf-model','url('+u+')');return;}
    const json=JSON.parse(await model.text());if(token!==this.token)return;
    const map=new Map(files.map(f=>[f.name,f]));
    this.setJSON(resolveJSON(json,uri=>{const name=decodeURIComponent(uri.split('/').pop());const f=map.get(name);if(!f)throw Error('Missing '+name);const u=URL.createObjectURL(f);this.urls.push(u);return u;}));this.status('Loading local scan...');
