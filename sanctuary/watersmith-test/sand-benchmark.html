@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sand Resolution Lab · Imagination Engine v0.8</title>
+<script src="../v0.1/vendor/aframe-v1.7.1.min.js"></script>
+<script src="elemental-playground-v070.js?v=070"></script>
+<script src="stone-foundry-v062.js?v=062"></script>
+<script src="levitation-lab-v064.js?v=064"></script>
+<script src="material-heightfield.js?v=080"></script>
+<script src="sand-sanctuary-v080.js?v=080"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#071c23;color:#e5fcf4;font:15px system-ui}#hud{position:fixed;z-index:3;left:12px;top:12px;max-width:min(390px,calc(100% - 24px));background:#091d25e8;border:1px solid #48736d;border-radius:16px;padding:14px;box-shadow:0 4px 24px #0005}h1{font-size:24px;margin:3px 0}small{color:#9ebdb9}p{margin:7px 0}button{color:#ecfff5;background:#163d43;border:1px solid #4d8b84;border-radius:9px;padding:9px;cursor:pointer}button:focus-visible{outline:3px solid white}#keys{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:8px 0}#keys button{padding:9px 3px}#status{min-height:2.5em;color:#bce9df}#hud[hidden]{display:none}label{display:flex;align-items:center;gap:6px}input[type=range]{width:100px}#note{font-size:12px}#collapse{float:right}#body[hidden]{display:none}
+</style>
+<script>
+(() => {
+'use strict';
+const midi=[48,50,52,53,55,57,59,60,62,64,65,67,69,71,72];
+const notes=midi.map(n=>440*Math.pow(2,(n-69)/12));
+const labels=midi.map(n=>['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][n%12]+(Math.floor(n/12)-1));
+const places={tide:[0,0],garden:[-4.1,-.25],gong:[4.1,-.40],foundry:[0,4.48],levitation:[4.75,4.48],sand:[-4.75,4.55]};
+let station='tide',stationChanged=0,gongFace,gongMesh,gongLines=[],gongRings=[],gongSurface=[],gongMaterial,gongMarker,drops=[],plantLights=[];
+const families=['Stone','Water','Wind','Light'];
+const colors=['#72a89b','#31d8c3','#9cc4df','#f3dca2'];
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const T=AFRAME.THREE;
+const $=id=>document.getElementById(id);
+const state={volume:.45,quiet:false,history:[],found:new Set(),lastEvent:{},lastStrike:Array(notes.length).fill(-Infinity)};
+try{state.found=new Set(JSON.parse(localStorage.getItem('spiral-court-discoveries')||'[]'));}catch(e){}
+const positions=[],bars=[],waves=[];
+let poolMaterial,core,world,plaque;
+const audio={
+ ctx:null,master:null,comp:null,voices:new Set(),
+ async unlock(){
+  if(!this.ctx){
+   const C=window.AudioContext||window.webkitAudioContext;if(!C)return false;
+   this.ctx=new C();this.master=this.ctx.createGain();this.master.gain.value=state.volume*.28;
+   this.comp=this.ctx.createDynamicsCompressor();this.comp.threshold.value=-18;this.comp.ratio.value=5;
+   this.master.connect(this.comp).connect(this.ctx.destination);
+  }
+  if(this.ctx.state==='suspended')await this.ctx.resume();
+  return this.ctx.state==='running';
+ },
+ setVolume(v){if(this.master)this.master.gain.setTargetAtTime(v*.28,this.ctx.currentTime,.08)},
+ // Shared modal synthesizer: instruments supply mode ratios, decay, and strike-dependent amplitudes.
+ modal({frequency,modes,velocity=.45,position=0,pan=0,duration=1.8}){
+  if(!this.ctx||this.ctx.state!=='running'||state.volume===0)return;
+  const c=this.ctx,t=c.currentTime,group=c.createGain();group.gain.value=.32*clamp(velocity,.08,1);
+  let output=group;if(c.createStereoPanner){const stereo=c.createStereoPanner();stereo.pan.value=clamp(pan,-1,1);group.connect(stereo);output=stereo;}
+  output.connect(this.master);const nodes=[];
+  for(const m of modes){
+   const f=frequency*m.ratio;if(f>c.sampleRate*.44)continue;
+   const osc=c.createOscillator(),g=c.createGain();
+   const amp=Math.max(.0002,m.amp*(1+position*(m.ratio-1)*.07));
+   const decay=Math.min(duration,m.decay||duration);
+   osc.type='sine';osc.frequency.value=f;
+   g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(amp,t+.008);
+   g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(.06,decay));
+   osc.connect(g).connect(group);osc.start(t);osc.stop(t+Math.max(.08,decay)+.02);nodes.push(osc);
+  }
+  const voice={group,nodes,stop(){group.gain.setTargetAtTime(0,c.currentTime,.045);}};
+  this.voices.add(voice);
+  if(this.voices.size>20){const old=this.voices.values().next().value;old.stop();this.voices.delete(old);}
+  setTimeout(()=>{group.disconnect();if(output!==group)output.disconnect();this.voices.delete(voice)},(duration+.15)*1000);
+  return voice;
+ },
+ strike(note,velocity,position=.4){
+  const f=note%4;
+  const presets=[
+   [{ratio:1,amp:.9,decay:1.1},{ratio:3.99,amp:.25,decay:.3},{ratio:9.1,amp:.10,decay:.13}],
+   [{ratio:1,amp:.8,decay:1.7},{ratio:2,amp:.29,decay:1.2},{ratio:2.98,amp:.15,decay:.8}],
+   [{ratio:1,amp:.72,decay:1.3},{ratio:2.76,amp:.23,decay:1.25},{ratio:5.4,amp:.10,decay:.7}],
+   [{ratio:1,amp:.65,decay:1.8},{ratio:2,amp:.32,decay:1.4},{ratio:4.18,amp:.16,decay:1.15}]
+  ];
+  return this.modal({frequency:notes[note],modes:presets[f],velocity,position,pan:clamp(positions[note].x,-1,1),duration:2});
+ }
+};
+window.ResonanceAudio=audio;
+function entity(parent,tag,attrs){const e=document.createElement(tag);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,v));parent.appendChild(e);return e;}
+function say(message){if($('status'))$('status').textContent=message;if(plaque)plaque.setAttribute('text','value',message);}
+function updateFound(){if($('count'))$('count').textContent=state.found.size+' / 4 discoveries';}
+function wave(x,z,strength=1){waves.push({x,z,t:performance.now()/1000,a:strength});if(waves.length>8)waves.shift();}
+function discovery(name,indices){
+ const now=performance.now();if(now-(state.lastEvent[name]||-10000)<4000)return;
+ state.lastEvent[name]=now;state.found.add(name);
+ try{localStorage.setItem('spiral-court-discoveries',JSON.stringify([...state.found]))}catch(e){}
+ updateFound();say(name+' · the tide answers');
+ if(core){core.setAttribute('material','emissiveIntensity',1.1);core.setAttribute('scale','1.35 1.35 1.35');setTimeout(()=>{core.setAttribute('material','emissiveIntensity',.25);core.setAttribute('scale','1 1 1');},1300);}
+ if(!state.quiet){for(const i of indices){const p=positions[i];wave(p.x,p.z,1.15)}wave(0,-.6,1.25);}
+ audio.modal({frequency:65.406,modes:[{ratio:1,amp:.7,decay:2.5},{ratio:2,amp:.28,decay:2.2},{ratio:3,amp:.16,decay:1.6}],velocity:.3,duration:2.6});
+}
+function spawnDrop(i,v){
+ const p=positions[i];if(!p||!world||state.quiet)return;
+ const d=drops.find(d=>!d.active)||drops[0];if(!d)return;
+ d.active=true;d.t=performance.now()/1000;d.x=p.x;d.y=p.y;d.z=p.z;d.v=v;
+ d.mesh.position.set(p.x,p.y-.06,p.z);d.mesh.visible=true;
+}
+function go(name){
+ if(!places[name])return;
+ station=name;stationChanged=performance.now();const rig=$('rig');const [x,z]=places[name];rig.object3D.position.set(x,0,z);rig.object3D.updateMatrixWorld(true);
+ state.history.length=0;say({tide:'Spiral Court · play the ascending tide',garden:'Stillwater Garden · touch the stones',gong:'Echo Court · explore the gong surface',foundry:'Stone Foundry · pinch, rotate and balance',levitation:'Levitation Laboratory · explore the field',sand:'Sand Sanctuary · draw, rake and sculpt'}[name]);
+}
+// Continuous modal bank: strikes add energy to shared modes rather than launching independent recordings.
+// Persistent strike modes + separately driven friction oscillators. All gains start silent.
+function strikeWeights(r,a,speed){
+ const low=Math.pow(1-r,2.5),high=Math.pow(r,1.55),mid=Math.max(0,1-Math.abs(r-.52)*2.15);
+ const base=[1.36,.80,.46,.24,.15,.07,.035,.022,.016,.009,.006,.004,.003,.002,.001,.001];
+ const middle=[.22,.38,.48,.66,.69,.55,.39,.28,.20,.13,.08,.05,.03,.02,.01,.008];
+ const edge=[.045,.06,.085,.14,.24,.36,.49,.58,.59,.57,.45,.36,.32,.27,.20,.15];
+ return base.map((v,j)=>(v*low+middle[j]*mid*.70+edge[j]*high)*(j<3?1:.77+.23*Math.cos(a*(1+j%5)+j*.73))*(j<5?1:.45+.55*speed)*Math.pow(speed,.75));
+}
+const gong={
+ ratios:[1,1.49,2.03,2.76,3.58,4.63,6.07,7.86,10.24,12.91,16.72,21.37,27.4,34.8,43.3,52.1],
+ energy:new Float32Array(16),nodes:[],last:0,markerTime:0,friction:{},noise:null,
+ ensure(){
+  if(this.nodes.length||!audio.ctx)return;
+  const c=audio.ctx;
+  this.nodes=this.ratios.map((ratio,j)=>{
+   const o=c.createOscillator(),g=c.createGain();o.frequency.value=84*ratio;g.gain.value=0;o.connect(g).connect(audio.master);o.start();return {o,g};
+  });
+  this.noise=c.createBuffer(1,Math.floor(c.sampleRate*.16),c.sampleRate);
+  const data=this.noise.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1);
+ },
+ transient(r,v){
+  if(!this.noise||audio.ctx?.state!=='running')return;
+  const c=audio.ctx,t=c.currentTime,src=c.createBufferSource(),f=c.createBiquadFilter(),g=c.createGain();
+  src.buffer=this.noise;f.type='bandpass';f.frequency.value=330+3000*Math.pow(r,1.4);f.Q.value=.8+r*1.5;
+  g.gain.setValueAtTime(Math.max(.0001,v*(.015+.18*r)),t);g.gain.exponentialRampToValueAtTime(.0001,t+.06+.06*r);
+  src.connect(f).connect(g).connect(audio.master);src.onended=()=>{src.disconnect();f.disconnect();g.disconnect();};src.start();
+ },
+ excite(x,y,v){
+  const r=clamp(Math.hypot(x,y)/.72,0,1),a=Math.atan2(y,x),speed=clamp(v,.08,1);
+  const weights=strikeWeights(r,a,speed);
+  for(let j=0;j<this.energy.length;j++)this.energy[j]=clamp(this.energy[j]+weights[j],0,1.5);
+  this.markerTime=performance.now();
+  if(gongMarker){gongMarker.position.set(x,y,.084);gongMarker.visible=!state.quiet;}
+  say(r<.26?'Echo · deep bloom':r<.73?'Echo · bronze harmonics':'Echo · silver-bright edge');
+  return r;
+ },
+ makeFriction(id){
+  if(!audio.ctx||!this.noise)return null;
+  const c=audio.ctx,output=c.createGain();output.gain.value=0;output.connect(audio.master);
+  const voices=[1,1.503,2.011,2.73,3.83].map((ratio,j)=>{
+   const o=c.createOscillator(),g=c.createGain();o.type=j===0?'triangle':'sine';o.frequency.value=200*ratio;g.gain.value=[.48,.22,.14,.09,.07][j];o.connect(g).connect(output);o.start();return {o,g,ratio};
+  });
+  const src=c.createBufferSource(),filter=c.createBiquadFilter(),ng=c.createGain();src.buffer=this.noise;src.loop=true;filter.type='bandpass';filter.frequency.value=1200;filter.Q.value=2;ng.gain.value=.025;src.connect(filter).connect(ng).connect(output);src.start();
+  return this.friction[id]={voices,output,filter,ng,last:-Infinity,r:.5,speed:0,angle:0,amount:0};
+ },
+ rub(id,x,y,speed){
+  if(!audio.ctx||audio.ctx.state!=='running'){audio.unlock().then(ok=>{if(ok)this.ensure();}).catch(()=>{});return;}
+  this.ensure();const f=this.friction[id]||this.makeFriction(id);if(!f)return;
+  f.last=performance.now();f.r=clamp(Math.hypot(x,y)/.72,0,1);f.speed=clamp(speed,0,1.5);f.angle=Math.atan2(y,x);
+  if(gongMarker){gongMarker.position.set(x,y,.084);this.markerTime=f.last;}
+ },
+ stopRub(id){if(this.friction[id])this.friction[id].last=-Infinity;},
+ damp(amount=1){
+  const a=clamp(amount,0,1);for(let j=0;j<this.energy.length;j++)this.energy[j]*=1-a;
+  for(const f of Object.values(this.friction)){f.last=-Infinity;f.amount*=1-a;if(audio.ctx)f.output.gain.setTargetAtTime(0,audio.ctx.currentTime,.055);}
+ },
+ tick(now){
+  const dt=this.last?clamp((now-this.last)/1000,0,.1):0;this.last=now;
+  let total=0,rubbing=0;
+  for(let j=0;j<this.energy.length;j++){
+   const e=this.energy[j];this.energy[j]=e*Math.exp(-dt*(.31+j*.155));
+   if(j<7&&e>.35)this.energy[j+1]=Math.min(1.5,this.energy[j+1]+e*dt*.05);
+   total+=this.energy[j];
+  }
+  if(audio.ctx?.state==='running'&&this.nodes.length){
+   const t=audio.ctx.currentTime;
+   this.nodes.forEach(({o,g},j)=>{
+    const e=this.energy[j];g.gain.setTargetAtTime(e*.16/(1+total*.17),t,.018+j*.0015);
+    o.frequency.setTargetAtTime(84*this.ratios[j]*(1+Math.min(.015,e*.010)*(j%2?1:-1)),t,.09);
+   });
+   for(const f of Object.values(this.friction)){
+    const active=now-f.last<170,goal=active?clamp((f.speed-.035)*1.7,.09,.85):0;
+    f.amount+=(goal-f.amount)*(1-Math.exp(-dt*(active?5:8)));
+    const pitch=154+f.r*300+Math.min(1,f.speed)*26+7*Math.sin(f.angle*3);
+    f.output.gain.setTargetAtTime(f.amount*.24,t,.055);
+    f.voices.forEach(({o,g,ratio},j)=>{
+     o.frequency.setTargetAtTime(pitch*ratio*(1+.0025*Math.sin(now*.004+j)),t,.065);
+     g.gain.setTargetAtTime([.48,.22,.14,.09,.07][j]*(j>1?.6+f.r*.8:1),t,.1);
+    });
+    f.filter.frequency.setTargetAtTime(850+2200*f.r,t,.08);f.ng.gain.setTargetAtTime(.02+.06*f.speed,t,.08);
+    rubbing+=f.amount;
+    if(active){const index=Math.min(10,2+Math.floor(f.r*8));this.energy[index]=Math.min(.70,this.energy[index]+dt*f.amount*.28);}
+   }
+  }
+  const active=(total+rubbing)>.015&&!state.quiet;
+  for(let j=0;j<gongLines.length;j++){
+   const line=gongLines[j],e=this.energy[j%16]+rubbing*.20;line.visible=active&&e>.025;
+   if(line.visible){line.material.opacity=Math.min(.65,e*.48);const pos=line.geometry.attributes.position;
+    for(let k=0;k<pos.count;k++){const a=k/pos.count*Math.PI*2,r=gongRings[j]*(1+.025*e*Math.sin(a*(j%5+2)+now*.006));pos.setXYZ(k,r*Math.cos(a),r*Math.sin(a),.065+.006*Math.sin(a*4+now*.005));}pos.needsUpdate=true;}
+  }
+  if(gongMarker){gongMarker.visible=active&&now-this.markerTime<500;gongMarker.material.opacity=Math.max(0,.65*(1-(now-this.markerTime)/500));}
+  if(gongMaterial)gongMaterial.emissiveIntensity=state.quiet?.025:Math.min(.16,.025+(total+rubbing)*.025);
+ }
+};
+function gongHit(x,y,velocity=.6){
+ const r=gong.excite(x,y,velocity);
+ audio.unlock().then(ok=>{if(ok){gong.ensure();gong.transient(r,velocity);}}).catch(()=>say('Sound unavailable.'));
+}
+function damp(){gong.damp();say('Echo · silence');}
+// Read-only world data and limited water event hooks for the separate elemental module.
+window.WatersmithWorld=Object.freeze({
+ station:()=>station, quiet:()=>state.quiet,
+ energy:()=>gong.energy.reduce((sum,v)=>sum+v,0),
+ ripple:(x,z,strength)=>{if(!state.quiet)wave(x,z,strength);},
+ garden:charge=>{for(const e of plantLights)e.setAttribute('material','emissiveIntensity',.12+Math.min(1,charge)*.55);}
+});
+// Shared texture assets: generated once, then reused by all fifteen keys.
+// Albedo is sRGB; height and roughness are linear data.
+function materialMaps(w,h,paint){
+ const channels=[0,1,2].map(()=>{const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');return {canvas,ctx,image:ctx.createImageData(w,h)};});
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const v=paint(x,y,w,h),i=(y*w+x)*4;
+  for(let j=0;j<3;j++){
+   const a=channels[j].image.data,p=j===0?v.slice(0,3):[v[j+2],v[j+2],v[j+2]];
+   a[i]=clamp(p[0],0,255);a[i+1]=clamp(p[1],0,255);a[i+2]=clamp(p[2],0,255);a[i+3]=255;
+  }
+ }
+ return channels.map(({canvas,ctx,image},i)=>{
+  ctx.putImageData(image,0,0);const t=new T.CanvasTexture(canvas);
+  if(i===0)t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;return t;
+ });
+}
+function hash(x,y){let n=Math.imul(x|0,374761393)+Math.imul(y|0,668265263);n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295;}
+function noise(x,y){const ix=Math.floor(x),iy=Math.floor(y);let u=x-ix,v=y-iy;u=u*u*(3-2*u);v=v*v*(3-2*v);const a=hash(ix,iy),b=hash(ix+1,iy),c=hash(ix,iy+1),d=hash(ix+1,iy+1);return (a+(b-a)*u)*(1-v)+(c+(d-c)*u)*v;}
+function makeBronze(){
+ const maps=materialMaps(768,768,(x,y,w,h)=>{
+  const u=x/w,v=y/h,px=(u-.5)*2,py=(v-.5)*2,r=Math.hypot(px,py);
+  const hx=u*46,hy=v*46,ix=Math.floor(hx),iy=Math.floor(hy);
+  let nearest=10;
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+   const a=ix+dx,b=iy+dy,cx=a+.16+.68*hash(a,b),cy=b+.16+.68*hash(a+89,b-67);
+   nearest=Math.min(nearest,Math.hypot(hx-cx,hy-cy));
+  }
+  const dent=1-Math.exp(-nearest*nearest*5.6);
+  const coarse=noise(u*9,v*9),fine=noise(u*100,v*100),micro=hash(x,y)-.5;
+  const machining=Math.sin(r*420+coarse*1.4)*.65+Math.sin(r*1100)*.35;
+  const patina=clamp((noise(u*13+27,v*13)-.46)*2.8,0,1)*(.22+.70*Math.min(1,r));
+  const wear=Math.exp(-Math.pow((r-.94)/.037,2))*.8+Math.exp(-Math.pow(r/.18,2))*.32;
+  const shade=(coarse-.5)*37+(fine-.5)*16+machining*5+(dent-.5)*15+micro*7+wear*19;
+  return [172+shade-patina*61,123+shade-patina*18,67+shade+patina*13,
+   130+dent*72+machining*6+(fine-.5)*18+micro*5,
+   85+patina*88+(coarse-.5)*43-wear*36];
+ });
+ return {map:maps[0],bumpMap:maps[1],roughnessMap:maps[2]};
+}
+function makeEbony(){
+ const maps=materialMaps(384,768,(x,y,w,h)=>{
+  const u=x/w,v=y/h,warp=noise(u*5,v*3)*.10+Math.sin(v*9+u*3)*.012;
+  const g=(u+warp)*32,grain=Math.sin(g*6.283)+.28*Math.sin(g*15.2+noise(u*8,v*6)*3);
+  const pores=noise(u*160,v*15),fiber=noise(u*65+4,v*7),fine=hash(x,y)-.5;
+  const streak=Math.pow(Math.max(0,grain*.75+.1),2),shade=streak*18+(fiber-.5)*14+(pores-.5)*9+fine*5;
+  return [31+shade,25+shade*.82,20+shade*.67,128+streak*36+(pores-.5)*28+fine*8,111+(fiber-.5)*50+streak*15];
+ });
+ return {map:maps[0],bumpMap:maps[1],roughnessMap:maps[2]};
+}
+function carvedKey(length){
+ const w=.115,d=length,shape=new T.Shape();
+ // An asymmetric leaf-like carved blank, with small bevels instead of box edges.
+ shape.moveTo(-w*.34,-d*.49);
+ shape.bezierCurveTo(-w*.53,-d*.37,-w*.50,-d*.13,-w*.48,d*.10);
+ shape.bezierCurveTo(-w*.49,d*.35,-w*.34,d*.46,-w*.10,d*.49);
+ shape.bezierCurveTo(w*.16,d*.53,w*.40,d*.39,w*.46,d*.18);
+ shape.bezierCurveTo(w*.53,-d*.08,w*.45,-d*.35,w*.33,-d*.49);
+ shape.quadraticCurveTo(0,-d*.54,-w*.34,-d*.49);
+ const g=new T.ExtrudeGeometry(shape,{depth:.044,bevelEnabled:true,bevelSize:.008,bevelThickness:.008,bevelSegments:2,curveSegments:6,steps:1});
+ g.rotateX(-Math.PI/2);g.translate(0,-.022,0);
+ const p=g.attributes.position,uv=g.attributes.uv;
+ for(let i=0;i<p.count;i++)uv.setXY(i,.5+p.getX(i)/.13,.5+p.getZ(i)/(d+.025));
+ uv.needsUpdate=true;g.computeVertexNormals();return g;
+}
+function applyWood(bar,maps,length){
+ const apply=()=>{
+  const mesh=bar.getObject3D('mesh');if(!mesh||mesh.userData.carved)return;
+  mesh.userData.carved=true;mesh.geometry=carvedKey(length);
+  const m=mesh.material;Object.assign(m,maps,{bumpScale:.0023,roughness:.84,metalness:0,envMapIntensity:.72});m.color.set(0xffffff);m.needsUpdate=true;
+ };
+ bar.addEventListener('object3dset',apply);apply();
+}
+function carveVein(root,length,color,index){
+ const pts=[];for(let k=0;k<=12;k++){const u=k/12;pts.push(new T.Vector3(.004*Math.sin(u*15+index)+.003*Math.sin(u*31),.0305,(u-.5)*length*.75));}
+ const curve=new T.CatmullRomCurve3(pts);
+ const dark=new T.Mesh(new T.TubeGeometry(curve,16,.004,5,false),new T.MeshStandardMaterial({color:0x090e0e,roughness:.9}));
+ const line=new T.Mesh(new T.TubeGeometry(curve,16,.0018,5,false),new T.MeshStandardMaterial({color:new T.Color(color),emissive:new T.Color(color),emissiveIntensity:.30,roughness:.45}));
+ dark.position.y=-.001;line.position.y=.001;root.object3D.add(dark,line);
+}
+function setCoastalEnvironment(scene,material){
+ const load=()=>{
+  new T.TextureLoader().load('../v0.1/assets/ocean-lookout.jpg',tex=>{
+   tex.colorSpace=T.SRGBColorSpace;tex.mapping=T.EquirectangularReflectionMapping;
+   // Three.js prefilters equirectangular environment maps for PBR reflections.
+   scene.object3D.environment=tex;
+   if('environmentIntensity' in scene.object3D)scene.object3D.environmentIntensity=.85;
+   material.uniforms.coast.value=tex;material.uniforms.hasCoast.value=1;
+  },undefined,()=>console.warn('Coastal reflection image unavailable; using fallback water lighting.'));
+ };
+ if(scene.hasLoaded)load();else scene.addEventListener('loaded',load,{once:true});
+}
+function strike(i,velocity=.55,position=.4){
+ if(!positions[i])return;
+ const now=performance.now();if(now-state.lastStrike[i]<160)return;state.lastStrike[i]=now;
+ audio.unlock().then(ok=>{if(ok)audio.strike(i,velocity,position)}).catch(()=>say('Sound unavailable. Visual play still works.'));
+ const bar=bars[i];bar.setAttribute('material','emissiveIntensity',state.quiet?.35:.9);
+ clearTimeout(bar._fade);bar._fade=setTimeout(()=>bar.setAttribute('material','emissiveIntensity',.12),250);
+ if(!state.quiet)wave(positions[i].x,positions[i].z,.32+velocity*.7);
+ say(families[i%4]+' · '+labels[i]);
+ if(!state.quiet)spawnDrop(i,velocity);
+ const h=state.history;h.push({i,t:now});while(h.length&&now-h[0].t>4000)h.shift();
+ const last2=h.slice(-2),last3=h.slice(-3);
+ if(last2.length===2&&last2.every(n=>n.i%4===1)&&last2[0].i!==last2[1].i&&now-last2[0].t<1500)discovery('Twin Waters',last2.map(n=>n.i));
+ if(last3.length===3&&last3[1].i===last3[0].i+1&&last3[2].i===last3[1].i+1&&now-last3[0].t<2200)discovery('Balanced Arc',last3.map(n=>n.i));
+ const seq=h.slice(-5);
+ if(seq.length===5&&seq.every((n,j)=>j===0||n.i-seq[j-1].i===seq[1].i-seq[0].i)&&Math.abs(seq[1].i-seq[0].i)===1&&now-seq[0].t<3500){
+  discovery('Spiral Cascade',seq.map(n=>n.i));
+  if(!state.quiet)for(let k=0;k<notes.length;k++){const i=seq[1].i>seq[0].i?k:notes.length-1-k;setTimeout(()=>{spawnDrop(i,.7);wave(positions[i].x,positions[i].z,.8);},k*75);}
+ }
+ if(new Set(h.map(n=>n.i%4)).size===4){discovery('Sanctuary Wake',h.map(n=>n.i));if(!state.quiet)plantLights.forEach(e=>e.setAttribute('material','emissiveIntensity',.6));}
+}
+AFRAME.registerComponent('tide-lab',{
+ init(){
+ world=this.el;
+ const stone='../v0.1/assets/slate_floor.jpg',wood='../v0.1/assets/wood_planks.jpg';
+ // Three connected courts on a continuous, level platform. No simulated cliff edge at the play area.
+ entity(world,'a-box',{position:'0 -.22 -1.3',width:13.6,height:.44,depth:6.8,material:'src:url('+stone+');repeat:12 6;color:#9aa6a0;roughness:.96'});
+ for(const x of [-4.1,0,4.1]){
+  entity(world,'a-cylinder',{position:x+' -.055 -.7',radius:1.95,height:.11,material:'src:url('+stone+');repeat:4 4;color:#788d85',segmentsRadial:48});
+  for(const side of [-1,1]){
+   entity(world,'a-cylinder',{position:(x+side*1.65)+' .8 -2.7',radius:.075,height:1.6,color:'#534b3e'});
+  }
+  entity(world,'a-box',{position:x+' 1.62 -2.7',width:3.5,height:.16,depth:.19,material:'src:url('+wood+');color:#786653'});
+ }
+ // Low boundary parapets and timber perimeter keep the ocean view legible.
+ for(const x of [-6.65,6.65])entity(world,'a-box',{position:x+' .3 -1.3',width:.23,height:.6,depth:6.8,color:'#465e59'});
+ entity(world,'a-box',{position:'0 .32 -4.55',width:13.6,height:.64,depth:.24,color:'#465e59'});
+ for(const x of [-5.9,-3,-.1,2.9,5.9]){
+  entity(world,'a-cylinder',{position:x+' .64 -4.45',radius:.09,height:1.28,color:'#443e37'});
+ }
+ entity(world,'a-box',{position:'0 1.22 -4.45',width:13.2,height:.11,depth:.16,material:'src:url('+wood+');color:#776c58'});
+ // Stillwater Garden: luminous touch stones and branching botanical silhouettes.
+ entity(world,'a-cylinder',{position:'-4.1 .07 -.9',radius:1.25,height:.14,color:'#172f34',segmentsRadial:48});
+ entity(world,'a-cylinder',{position:'-4.1 .145 -.9',radius:1.16,height:.018,material:'color:#296b68;metalness:.65;roughness:.3',segmentsRadial:48});
+ for(let j=0;j<7;j++){
+  const a=j*Math.PI*2/7,x=-4.1+Math.sin(a)*.84,z=-.9+Math.cos(a)*.84;
+  const e=entity(world,'a-icosahedron',{position:x+' .34 '+z,radius:.15,detail:1,class:'playable hand-select',material:'color:#4f716a;emissive:#2bb8a0;emissiveIntensity:.12;roughness:.7'});
+  e.dataset.gazeCourt='garden';plantLights.push(e);e.addEventListener('click',()=>{audio.unlock().then(ok=>{if(ok)audio.modal({frequency:notes[j],modes:[{ratio:1,amp:.7,decay:2.8},{ratio:2.01,amp:.14,decay:1.9}],velocity:.35,duration:3});}).catch(()=>{});e.setAttribute('material','emissiveIntensity',.65);say('Stillwater · a stone awakens');});
+  const treeX=-4.1+Math.sin(a)*1.43,treeZ=-.9+Math.cos(a)*1.43;
+  entity(world,'a-cylinder',{position:treeX+' .57 '+treeZ,radius:.045,height:1.12,color:'#4b4e3b'});
+  entity(world,'a-sphere',{position:treeX+' 1.12 '+treeZ,radius:.27,scale:'1 1.4 1',material:'color:#587b5d;roughness:1',segmentsWidth:8,segmentsHeight:6});
+ }
+ // Echo Court: a shaped cast-bronze gong suspended in a timber frame.
+ const gx=4.1,gy=1.30,gz=-1.20;
+ for(const dx of [-.95,.95]){
+  entity(world,'a-box',{position:(gx+dx)+' 1.14 '+gz,width:.15,height:2.28,depth:.19,material:'src:url('+wood+');color:#65513c;roughness:.9'});
+  entity(world,'a-box',{position:(gx+dx)+' .07 '+gz,width:.46,height:.14,depth:.62,material:'src:url('+stone+');color:#766c59'});
+  entity(world,'a-torus',{position:(gx+dx)+' 1.93 '+(gz+.105),radius:.045,radiusTubular:.009,material:'color:#ae9160;metalness:.55;roughness:.5'});
+ }
+ entity(world,'a-box',{position:gx+' 2.29 '+gz,width:2.18,height:.19,depth:.25,material:'src:url('+wood+');color:#64503b;roughness:.9'});
+ for(const dx of [-.43,.43]){
+  const from=new T.Vector3(gx+dx,2.20,gz),to=new T.Vector3(gx+dx,1.86,gz),mid=from.clone().add(to).multiplyScalar(.5);
+  const rope=new T.Mesh(new T.CylinderGeometry(.012,.012,from.distanceTo(to),8),new T.MeshStandardMaterial({color:0x47382b,roughness:1}));
+  rope.position.copy(mid);world.object3D.add(rope);
+ }
+ gongFace=entity(world,'a-entity',{position:gx+' '+gy+' '+gz,class:'playable'});
+ const profile=[[0,-.044],[.10,-.05],[.28,-.048],[.53,-.05],[.69,-.075],[.73,-.06],[.745,-.027],[.745,.012],[.727,.035],[.69,.043],[.54,.028],[.36,.024],[.20,.037],[.12,.058],[.065,.076],[0,.081]].map(p=>new T.Vector2(...p));
+ const geom=new T.LatheGeometry(profile,112);geom.rotateX(Math.PI/2);
+ const gp=geom.attributes.position,guv=geom.attributes.uv;
+ for(let i=0;i<gp.count;i++)guv.setXY(i,.5+gp.getX(i)/1.51,.5+gp.getY(i)/1.51);guv.needsUpdate=true;
+ gongMaterial=new T.MeshStandardMaterial({...makeBronze(),color:0xffffff,metalness:.84,roughness:.85,bumpScale:.0036,envMapIntensity:1.15,emissive:0x88683b,emissiveIntensity:.025,side:T.DoubleSide});
+ gongMesh=new T.Mesh(geom,gongMaterial);gongFace.setObject3D('mesh',gongMesh);
+ // Circular machining marks now live in the bronze texture itself; only resonance patterns float above it.
+ for(let j=0;j<8;j++){
+  const r=.15+j*.076;gongRings.push(r);
+  const pts=Array.from({length:64},(_,i)=>{const a=i*Math.PI*2/64;return new T.Vector3(r*Math.cos(a),r*Math.sin(a),.065);});
+  const line=new T.LineLoop(new T.BufferGeometry().setFromPoints(pts),new T.LineBasicMaterial({color:0xc9e2c8,transparent:true,opacity:0,depthWrite:false}));line.visible=false;gongFace.object3D.add(line);gongLines.push(line);
+ }
+ gongMarker=new T.Mesh(new T.RingGeometry(.017,.024,24),new T.MeshBasicMaterial({color:0xf4d49e,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide}));gongMarker.visible=false;gongFace.object3D.add(gongMarker);
+ gongFace.addEventListener('click',e=>{if(trackedHands())return;const p=e.detail?.intersection?.point;if(p){const q=gongFace.object3D.worldToLocal(p.clone());gongHit(q.x,q.y,.62);}else gongHit(0,0,.6);});
+ const mute=entity(world,'a-box',{position:'5.04 .94 -.82',width:.24,height:.12,depth:.13,color:'#345451',class:'playable hand-select'});mute.dataset.gazeCourt='gong';mute.addEventListener('click',damp);
+ entity(world,'a-text',{position:'5.04 1.05 -.82',value:'DAMP',align:'center',width:.75,color:'#c5e5d9'});
+ entity(world,'a-text',{position:'4.1 .38 -1.1',value:'Tap / sweep / rest your palm',align:'center',width:2.1,color:'#d3ded2'});
+ // Station plaques: fixed viewpoints, explicit click/trigger; no automatic locomotion.
+ for(const [name,x] of Object.entries({garden:-1.45,tide:-.87,gong:-.29,foundry:.29,levitation:.87,sand:1.45})){
+  for(const origin of [-4.75,0,4.75]){const px=origin+x;
+  const b=entity(world,'a-box',{position:px+' 2.20 3.05',width:.55,height:.16,depth:.055,material:'color:#294a46;emissive:#15352e;emissiveIntensity:.2',class:'playable hand-select'});
+  b.dataset.navCourt=origin===-4.75?'sand':origin===0?'foundry':'levitation';
+  b.addEventListener('click',ev=>{if(!trackedHands()||ev.detail?.sanctuaryHand)go(name);});
+  entity(world,'a-text',{position:px+' 2.20 3.09',value:{garden:'GARDEN',tide:'TIDE',gong:'ECHO',foundry:'FOUNDRY',levitation:'LEVITATE',sand:'SAND'}[name],align:'center',width:1.3,color:'#e3f2e9'});
+  }
+ }
+ for(const [name,x] of Object.entries({garden:-1.75,tide:-1.05,gong:-.35,foundry:.35,levitation:1.05,sand:1.75})){
+  for(const origin of [-4.1,0,4.1]){
+   const px=origin+x;
+   const b=entity(world,'a-box',{position:px+' 2.12 -1.95',width:.67,height:.18,depth:.06,material:'color:#294a46;emissive:#15352e;emissiveIntensity:.2',class:'playable hand-select'});
+   b.dataset.navCourt=origin===-4.1?'garden':origin===0?'tide':'gong';
+   b.addEventListener('click',ev=>{if(!trackedHands()||ev.detail?.sanctuaryHand)go(name);});
+   entity(world,'a-text',{position:px+' 2.12 -1.91',value:{garden:'GARDEN',tide:'TIDE',gong:'ECHO',foundry:'FOUNDRY',levitation:'LEVITATE',sand:'SAND'}[name],align:'center',width:1.65,color:'#e3f2e9'});
+  }
+ }
+ for(let j=0;j<36;j++){const mesh=new T.Mesh(new T.SphereGeometry(.014,6,5),new T.MeshBasicMaterial({color:0x64e8dc}));mesh.visible=false;world.object3D.add(mesh);drops.push({mesh,active:false});}
+ 
+ entity(world,'a-cylinder',{position:'0 .07 -.7',radius:1.37,height:.12,material:'src:url('+stone+');repeat:3 2;color:#566461;roughness:.88',segmentsRadial:64});
+ const rim=new T.Mesh(new T.TorusGeometry(1.335,.032,8,64),new T.MeshStandardMaterial({color:0x777467,metalness:.35,roughness:.57,envMapIntensity:.65}));
+ rim.rotation.x=-Math.PI/2;rim.position.set(0,.135,-.7);world.object3D.add(rim);
+ // One reflective water surface: environmental reflection and analytic wave slope,
+ // with the original eight-source interference model preserved.
+ const plane=new T.Mesh(new T.CircleGeometry(1.30,64),new T.ShaderMaterial({
+ uniforms:{time:{value:0},sources:{value:Array.from({length:8},()=>new T.Vector4(0,0,-100,0))},coast:{value:null},hasCoast:{value:0},quiet:{value:0}},
+ vertexShader:'varying vec2 p; varying vec3 wp; void main(){p=position.xy;wp=(modelMatrix*vec4(position,1.0)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+ fragmentShader:`precision mediump float; varying vec2 p;varying vec3 wp;uniform float time;uniform vec4 sources[8];uniform sampler2D coast;uniform float hasCoast;uniform float quiet;
+ void main(){
+ float w=0.0;vec2 slope=vec2(0.0);
+ for(int i=0;i<8;i++){vec4 s=sources[i];float age=time-s.z;vec2 delta=p-s.xy;float d=length(delta);float front=d-age*.62;
+ float env=exp(-front*front*32.0)*exp(-max(age,0.0)*.85)*step(0.0,age)*s.w;
+ float sn=sin(front*32.0);w+=sn*env;slope+=(32.0*cos(front*32.0)-64.0*front*sn)*env*delta/max(d,.025)*.004;
+ }
+ float phase=time*.42*(1.0-quiet);slope+=vec2(cos(p.x*12.0+p.y*5.0+phase),sin(p.y*14.0-p.x*4.0+phase*.8))*.014*(1.0-quiet);
+ vec3 n=normalize(vec3(-slope.x,1.0,slope.y));vec3 v=normalize(cameraPosition-wp);vec3 rr=reflect(-v,n);
+ vec2 uv=vec2(atan(rr.z,rr.x)*.15915494+.5,asin(clamp(rr.y,-1.0,1.0))*.31830989+.5);
+ vec3 sky=mix(vec3(.21,.32,.36),texture2D(coast,uv).rgb,hasCoast);
+ float fresnel=.11+.70*pow(1.0-max(0.0,dot(n,v)),4.0);
+ float radial=length(p)/1.3;vec3 deep=mix(vec3(.035,.13,.15),vec3(.09,.23,.23),smoothstep(.68,1.0,radial));
+ vec3 col=mix(deep,sky,fresnel*.8)+vec3(.04,.38,.34)*abs(w)+vec3(.06,.12,.10)*max(w,0.0);
+ gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);
+ }`
+ }));
+ plane.rotation.x=-Math.PI/2;plane.position.set(0,.135,-.7);world.object3D.add(plane);poolMaterial=plane.material;
+ setCoastalEnvironment(world.sceneEl,poolMaterial);
+ const ebony=makeEbony();
+ for(let i=0;i<notes.length;i++){
+  const angle=-1.65+i*.52,r=1.02-i*.047,x=r*Math.sin(angle),z=-.90+r*Math.cos(angle);
+  const y=.88+i*.049;
+  positions.push(new T.Vector3(x,y,z));
+  const root=entity(world,'a-entity',{position:x+' '+y+' '+z,rotation:'0 '+(-angle*180/Math.PI)+' 0'});
+  const bar=entity(root,'a-box',{width:.115,height:.065,depth:.23-i*.005,material:'color:#ffffff;roughness:.84;metalness:0;emissive:'+colors[i%4]+';emissiveIntensity:.12',class:'playable'});
+  bars.push(bar);bar.addEventListener('click',()=>strike(i,.55,.5));
+  applyWood(bar,ebony,.23-i*.005);carveVein(root,.23-i*.005,colors[i%4],i);
+  entity(root,'a-text',{value:labels[i],position:'0 .12 0',align:'center',width:.65,color:colors[i%4]});
+ }
+ core=entity(world,'a-icosahedron',{position:'0 .62 -1.07',radius:.115,detail:1,material:'color:#1a6b69;emissive:#33dbbb;emissiveIntensity:.25;metalness:.5;roughness:.25'});
+ plaque=entity(world,'a-entity',{position:'0 2.38 -2.46',text:'value:Spiral Court | Fractured Tide;align:center;width:2.4;color:#d7f6ec;wrapCount:36'});
+ },
+ tick(){
+ gong.tick(performance.now());if(!poolMaterial)return;const now=performance.now()/1000;poolMaterial.uniforms.time.value=now;poolMaterial.uniforms.quiet.value=state.quiet?1:0;
+ for(const d of drops){if(!d.active)continue;const age=now-d.t;const y=d.y-.06-1.65*age*age;if(state.quiet||y<.14){d.active=false;d.mesh.visible=false;}else d.mesh.position.set(d.x,y,d.z);}
+ 
+ for(let i=0;i<8;i++){const w=waves[i];poolMaterial.uniforms.sources.value[i].set(w?w.x:0,w?-(w.z+.7):0,w?w.t:-100,w?w.a:0);}
+ }
+});
+// The rig is the single XR reference-space -> scene transform. Render and hit-test the
+// same native joint samples. No A-Frame hand model or wrist reparenting in parallel.
+const joints=['wrist','thumb-metacarpal','thumb-phalanx-proximal','thumb-phalanx-distal','thumb-tip',
+ ...['index','middle','ring','pinky'].flatMap(f=>['metacarpal','phalanx-proximal','phalanx-intermediate','phalanx-distal','tip'].map(n=>f+'-finger-'+n))];
+const parents=[0,0,1,2,3,0,5,6,7,8,0,10,11,12,13,0,15,16,17,18,0,20,21,22,23];
+// Head-gaze UI is deliberately separate from hand/instrument contact.
+const gazeUI={ray:null,el:null,mesh:null,hit:null,since:0,stamp:-1,station:null,handMode:false,oldEmissive:null,oldIntensity:0};
+function trackedHands(){
+ const scene=document.querySelector('a-scene'),xr=scene?.renderer?.xr;
+ return !!(scene?.is('vr-mode')&&Array.from(xr?.getSession?.()?.inputSources||[]).some(source=>source.hand));
+}
+function clearGaze(){
+ const g=gazeUI,m=g.mesh?.material;if(m?.emissive&&g.oldEmissive){m.emissive.copy(g.oldEmissive);m.emissiveIntensity=g.oldIntensity;}
+ g.el=null;g.mesh=null;g.hit=null;g.since=0;g.oldEmissive=null;
+}
+function gazeCandidates(){
+ return Array.from(document.querySelectorAll('.hand-select')).filter(el=>{
+  if(el.dataset.navCourt)return el.dataset.navCourt===station;
+  if(el.dataset.gazeCourt)return el.dataset.gazeCourt===station;
+  if(station==='sand')return !!el.closest('[sand-sanctuary]');
+  if(station==='foundry')return !!el.closest('[stone-foundry]');
+  if(station==='levitation')return !!el.closest('[levitation-lab]');
+  return false;
+ });
+}
+AFRAME.registerComponent('sanctuary-gaze',{
+ tick(t){
+  const g=gazeUI,scene=this.el.sceneEl||this.el,mode=trackedHands();
+  if(mode!==g.handMode){g.handMode=mode;for(const e of document.querySelectorAll('[laser-controls]'))e.setAttribute('raycaster','enabled',!mode);}
+  if(!mode){if(g.el)clearGaze();return;}
+  if(g.station!==station){clearGaze();g.station=station;}
+  const camera=scene.renderer?.xr?.getCamera?.()||scene.camera;
+  if(!camera?.matrixWorld)return;
+  if(!g.ray){g.ray=new T.Raycaster();g.ray.far=5;}
+  const origin=new T.Vector3().setFromMatrixPosition(camera.matrixWorld),q=new T.Quaternion().setFromRotationMatrix(camera.matrixWorld),dir=new T.Vector3(0,0,-1).applyQuaternion(q).normalize();
+  g.ray.set(origin,dir);
+  const candidates=gazeCandidates().map(el=>({el,mesh:el.getObject3D('mesh')})).filter(o=>o.mesh);
+  const hit=g.ray.intersectObjects(candidates.map(o=>o.mesh),true)[0];
+  let target=null;
+  if(hit){let o=hit.object;while(o&&!target){target=candidates.find(c=>c.mesh===o)||null;o=o.parent;}}
+  if(target?.el!==g.el){
+   clearGaze();
+   if(target){g.el=target.el;g.mesh=target.mesh;g.since=performance.now();const m=g.mesh.material;if(m?.emissive){g.oldEmissive=m.emissive.clone();g.oldIntensity=m.emissiveIntensity;m.emissive.setHex(0x6cae91);m.emissiveIntensity=.65;}}
+  }
+  g.hit=target?hit:null;
+  if(g.el&&g.mesh?.material?.emissive)g.mesh.material.emissiveIntensity=performance.now()-g.since>=300?1.15:.55;
+ }
+});
+AFRAME.registerComponent('court-hand',{
+ schema:{hand:{default:'left'}},
+ init(){
+  this.previous=null;this.inside=new Set();this.last=0;this.point=new T.Vector3();
+  this.joints=joints.map(()=>new T.Vector3());this.valid=new Array(25).fill(false);
+  this.mat=new T.Matrix4();this.q=new T.Quaternion();this.scale=new T.Vector3();
+  this.root=new T.Group();this.root.visible=false;this.el.object3D.add(this.root);
+  this.dots=new T.InstancedMesh(new T.SphereGeometry(1,8,5),new T.MeshBasicMaterial({color:0xb5e8d9}),25);
+  this.dots.instanceMatrix.setUsage(T.DynamicDrawUsage);this.dots.frustumCulled=false;this.root.add(this.dots);
+  const geo=new T.BufferGeometry();this.lines=new T.BufferAttribute(new Float32Array(24*6),3);geo.setAttribute('position',this.lines);this.lines.setUsage(T.DynamicDrawUsage);
+  const line=new T.LineSegments(geo,new T.LineBasicMaterial({color:0x80b8ad}));line.frustumCulled=false;this.root.add(line);
+  this.ray=new T.Raycaster();this.ray.far=5;this.pinch=false;this.gongContact=false;this.palmSince=0;this.lastRub=0;
+ },
+ reset(){this.root.visible=false;this.previous=null;this.inside.clear();this.pinch=false;this.uiReady=false;this.gongContact=false;this.palmSince=0;this.lastRub=0;this.rubSpeed=0;this.rubContact=false;gong.stopRub(this.data.hand);},
+ tick(t){
+  const scene=this.el.sceneEl,xr=scene.renderer?.xr,session=xr?.getSession?.();
+  const source=Array.from(session?.inputSources||[]).find(s=>s.handedness===this.data.hand&&s.hand);
+  const frame=xr?.getFrame?.()||scene.frame,space=xr?.getReferenceSpace?.();
+  if(!scene.is('vr-mode')||!source||!frame||!space){this.reset();return;}
+  for(let i=0;i<25;i++){
+   const joint=source.hand.get(joints[i]);let pose=null;try{pose=joint&&frame.getJointPose(joint,space);}catch(e){}
+   this.valid[i]=!!pose;
+   if(pose){const p=pose.transform.position;this.joints[i].set(p.x,p.y,p.z);}
+   this.scale.setScalar(pose?clamp(pose.radius||.008,.004,.013):0);
+   this.dots.setMatrixAt(i,this.mat.compose(this.joints[i],this.q,this.scale));
+  }
+  if(!this.valid[0]||!this.valid[9]){this.reset();return;}
+  this.root.visible=true;this.dots.instanceMatrix.needsUpdate=true;
+  for(let i=1;i<25;i++){const a=this.joints[parents[i]],b=this.valid[i]&&this.valid[parents[i]]?this.joints[i]:a;this.lines.setXYZ((i-1)*2,a.x,a.y,a.z);this.lines.setXYZ((i-1)*2+1,b.x,b.y,b.z);}
+  this.lines.needsUpdate=true;
+  const rig=$('rig').object3D;rig.updateWorldMatrix(true,false);
+  // Positions in the hand mesh stay local to rig; only the hit-test point is transformed.
+  this.point.copy(this.joints[9]);rig.localToWorld(this.point);
+  const changed=this.station!==station;this.station=station;
+  const prev=this.previous,dt=clamp((t-this.last)/1000,.008,.08);
+  const speed=prev?this.point.distanceTo(prev)/dt:0;
+  const armed=!!prev&&!changed&&performance.now()-stationChanged>350&&speed<4;
+  if(changed){this.inside.clear();this.gongContact=false;this.palmSince=0;this.pinch=false;this.uiReady=false;this.rubContact=false;this.rubSpeed=0;gong.stopRub(this.data.hand);}
+  if(station==='tide')for(let i=0;i<bars.length;i++){
+   const local=bars[i].parentElement.object3D.worldToLocal(this.point.clone());
+   const hit=Math.abs(local.x)<.065&&Math.abs(local.y)<.07&&Math.abs(local.z)<(.125-i*.0025);
+   if(hit&&!this.inside.has(i)&&armed&&speed>.055)strike(i,clamp(.24+speed*.26,.25,.85),clamp(Math.abs(local.z)/.135,0,1));
+   if(hit)this.inside.add(i);else this.inside.delete(i);
+  }
+  const selectionPinch=this.valid[4]&&this.joints[4].distanceTo(this.joints[9])<(this.pinch?.032:.022);
+  const choosingUI=!!gazeUI.el&&selectionPinch;
+  if(station==='gong'&&gongFace&&!choosingUI){
+   const q=gongFace.object3D.worldToLocal(this.point.clone());
+   const radius=Math.hypot(q.x,q.y),contact=radius<.73&&q.z>-.015&&q.z<.115;
+   const prior=prev?gongFace.object3D.worldToLocal(prev.clone()):q;
+   const normalSpeed=(prior.z-q.z)/dt,tangent=Math.hypot(q.x-prior.x,q.y-prior.y)/dt;
+   if(contact&&!this.gongContact&&armed&&normalSpeed>.055)gongHit(q.x,q.y,clamp(.25+normalSpeed*.4,.24,.95));
+   this.gongContact=contact;
+   // A forgiving friction band with hysteresis. Smooth speed rather than requiring a perfect planar swipe.
+   const rubBand=radius<.75&&q.z>(this.rubContact?-.10:-.065)&&q.z<(this.rubContact?.18:.145);
+   this.rubContact=rubBand;
+   this.rubSpeed=(this.rubSpeed||0)*.68+Math.min(tangent,1.7)*.32;
+   if(rubBand&&armed&&this.rubSpeed>.055){
+    gong.rub(this.data.hand,q.x,q.y,this.rubSpeed);
+    if(t-this.lastRub>600){say('Echo · singing bronze');this.lastRub=t;}
+   }else gong.stopRub(this.data.hand);
+   // Retain the palm detection and damping behavior verified on Quest.
+   if(this.valid[11]){
+    const palm=this.joints[0].clone().lerp(this.joints[11],.65);rig.localToWorld(palm);gongFace.object3D.worldToLocal(palm);
+    const onPalm=Math.hypot(palm.x,palm.y)<.67&&palm.z>-.02&&palm.z<.105&&speed<.20;
+    if(onPalm&&armed){if(!this.palmSince)this.palmSince=t;if(t-this.palmSince>380)gong.damp(Math.min(.85,dt*12));}else this.palmSince=0;
+   }
+  }else gong.stopRub(this.data.hand);
+  // Pinch only navigates or selects stones/damp. Instrument contact remains direct.
+  const pinched=this.valid[4]&&this.joints[4].distanceTo(this.joints[9])<(this.pinch?.032:.022);
+  // Suppress UI ray clicks while pinching near a material workbench or holding an object.
+  const materialCourt=station==='foundry'||station==='levitation';
+  const workspaceX=station==='foundry'?0:4.75;
+  const workspace=materialCourt&&Math.abs(this.point.x-workspaceX)<.90&&this.point.z>3.25&&this.point.z<4.30&&this.point.y<1.70;
+  const held=materialCourt&&document.querySelector(station==='foundry'?'[stone-foundry]':'[levitation-lab]')?.components[station==='foundry'?'stone-foundry':'levitation-lab']?.[station==='foundry'?'hand':'hands']?.[this.data.hand]?.held;
+  const levLab=station==='levitation'?document.querySelector('[levitation-lab]')?.components['levitation-lab']:null;
+  const dialHand=levLab?.hands?.[this.data.hand];
+  const consoleNear=levLab&&Math.abs(this.point.x-4.75)<.40&&Math.abs(this.point.z-4.32)<.15&&this.point.y>.87&&this.point.y<1.20;
+  const sandNear=station==='sand'&&Math.abs(this.point.x+4.75)<.74&&Math.abs(this.point.z-3.89)<.43&&this.point.y<1.08;
+  if(!pinched)this.uiReady=true;
+  if(pinched&&!this.pinch&&this.uiReady&&armed&&!workspace&&!held&&!consoleNear&&!dialHand?.dial&&!sandNear){
+   this.uiReady=false;
+   const g=gazeUI;
+   if(g.el&&g.hit&&g.station===station&&performance.now()-g.since>=300){
+    const el=g.el,hit=g.hit;clearGaze();
+    el.emit('click',{intersection:hit,hand:this.data.hand,sanctuaryHand:true},false);
+   }
+  }
+  this.pinch=pinched;this.last=t;if(!this.previous)this.previous=new T.Vector3();this.previous.copy(this.point);
+ },
+ remove(){this.el.object3D.remove(this.root);this.dots.geometry.dispose();this.dots.material.dispose();}
+});
+document.addEventListener('DOMContentLoaded',()=>{
+ updateFound();
+ $('sound').onclick=async()=>{try{const ok=await audio.unlock();say(ok?'Sound awake. Play freely.':'Sound unavailable.');}catch(e){say('Tap again to enable sound.');}};
+ $('volume').oninput=e=>{state.volume=Number(e.target.value);audio.setVolume(state.volume);};
+ $('quiet').onchange=e=>{state.quiet=e.target.checked;if(state.quiet)waves.length=0;};
+ $('collapse').onclick=()=>{$('body').hidden=!$('body').hidden;$('collapse').textContent=$('body').hidden?'+':'−';};
+ $('reset').onclick=()=>{state.found.clear();state.history.length=0;state.lastEvent={};try{localStorage.removeItem('spiral-court-discoveries')}catch(e){}updateFound();say('Discoveries cleared.');};
+ for(let i=0;i<notes.length;i++){const b=document.createElement('button');b.textContent=labels[i];b.title=families[i%4];b.setAttribute('aria-label','Play '+families[i%4]+' '+b.textContent);b.onclick=()=>strike(i);$('keys').appendChild(b);}
+ document.addEventListener('keydown',e=>{if(e.target.matches('input,button')||e.repeat)return;const k='1234567890qwert'.indexOf(e.key.toLowerCase());if(k>=0)strike(k);});
+ const scene=document.querySelector('a-scene');
+ $('enter').onclick=async()=>{try{audio.unlock().catch(()=>{});await scene.enterVR();}catch(e){say('VR could not start. Use Quest Browser over HTTPS.');}};
+ document.querySelectorAll('[data-place]').forEach(b=>b.onclick=()=>go(b.dataset.place));
+ $('gongtest').onclick=()=>gongHit(0,0,.65);$('gongrim').onclick=()=>gongHit(.68,0,.65);$('damp').onclick=damp;
+ let frictionTimer=null;const demo=$('gongrub');
+ const stopDemo=()=>{clearInterval(frictionTimer);frictionTimer=null;gong.stopRub('demo');};
+ demo.addEventListener('pointerdown',e=>{e.preventDefault();if(frictionTimer)return;demo.setPointerCapture(e.pointerId);audio.unlock().then(ok=>{if(ok&&frictionTimer)gong.ensure();}).catch(()=>{});let a=0;frictionTimer=setInterval(()=>{a+=.09;gong.rub('demo',.59*Math.cos(a),.59*Math.sin(a),.42);},35);say('Echo · friction demonstration');});
+ ['pointerup','pointercancel','lostpointercapture'].forEach(type=>demo.addEventListener(type,stopDemo));
+ window.addEventListener('blur',stopDemo);
+ scene.addEventListener('enter-vr',()=>{$('hud').hidden=true;});scene.addEventListener('exit-vr',()=>{$('hud').hidden=false;});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){stopDemo();gong.damp();}if(audio.ctx){if(document.hidden)audio.setVolume(0);else audio.setVolume(state.volume);}});
+});
+})();
+</script></head>
+<body>
+<a-scene renderer="antialias:true;colorManagement:true" webxr="referenceSpaceType:local-floor;optionalFeatures:hand-tracking" xr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false">
+<a-sky src="../v0.1/assets/ocean-lookout.jpg" radius="100"></a-sky>
+<a-entity light="type:hemisphere;color:#d5efe9;groundColor:#475655;intensity:1.05"></a-entity>
+<a-entity light="type:directional;color:#ffefce;intensity:1.35" position="-3 5 -2"></a-entity>
+<a-entity light="type:directional;color:#c2dbe2;intensity:.45" position="3 2 4"></a-entity>
+<a-entity sanctuary-gaze></a-entity>
+<a-entity tide-lab></a-entity>
+ <a-entity watersmith></a-entity>
+<a-entity stone-foundry></a-entity>
+<a-entity levitation-lab></a-entity>
+<a-entity sand-sanctuary></a-entity>
+<a-entity id="rig"><a-camera position="0 1.6 0" wasd-controls="enabled:false" cursor="rayOrigin:mouse" raycaster="objects:.playable"></a-camera>
+<a-entity laser-controls="hand:left" raycaster="objects:.playable;far:5"></a-entity>
+<a-entity laser-controls="hand:right" raycaster="objects:.playable;far:5"></a-entity>
+<a-entity court-hand="hand:left"></a-entity>
+<a-entity court-hand="hand:right"></a-entity>
+</a-entity>
+</a-scene>
+<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SAND BENCHMARK v0.8</small><h1>Spiral Court</h1><div id="body"><p>Six creative courts. Music, resonance, water, gravity, levitation and sculptable sand.</p><nav><button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button> <button data-place='foundry'>Foundry</button> <button data-place='levitation'>Levitate</button> <button data-place='sand'>Sand</button></nav><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="gongrub" style="touch-action:none">Hold: rub</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: use controller rays or point and pinch court plaques. Touch Tide or the gong with your index finger; sweep the gong for friction tones and rest your palm to damp. Garden stones use ray or pinch. Stay stationary in a clear play area.</p></div></main>
+</body></html>
