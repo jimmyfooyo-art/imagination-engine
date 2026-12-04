@@ -1,13 +1,17 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sand Sanctuary · Imagination Engine v0.7.1</title>
 <script src="../v0.1/vendor/aframe-v1.7.1.min.js"></script>
-<script src="../shared/mycelial-bridge.js?v=1"></script>
+<script src="../shared/mycelial-bridge.js?v=2"></script>
 <script src="elemental-playground-v070.js?v=070"></script>
 <script src="stone-foundry-v062.js?v=062"></script>
 <script src="levitation-lab-v064.js?v=064"></script>
 <script src="sand-sanctuary-v071.js?v=071"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#071c23;color:#e5fcf4;font:15px system-ui}#hud{position:fixed;z-index:3;left:12px;top:12px;max-width:min(390px,calc(100% - 24px));background:#091d25e8;border:1px solid #48736d;border-radius:16px;padding:14px;box-shadow:0 4px 24px #0005}h1{font-size:24px;margin:3px 0}small{color:#9ebdb9}p{margin:7px 0}button{color:#ecfff5;background:#163d43;border:1px solid #4d8b84;border-radius:9px;padding:9px;cursor:pointer}button:focus-visible{outline:3px solid white}#keys{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:8px 0}#keys button{padding:9px 3px}#status{min-height:2.5em;color:#bce9df}#hud[hidden]{display:none}label{display:flex;align-items:center;gap:6px}input[type=range]{width:100px}#note{font-size:12px}#collapse{float:right}#body[hidden]{display:none}
+
+/* Keep the entire control panel reachable on short displays. */
+#hud{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4d8b84 #091d25;touch-action:pan-y}
+#collapse{position:sticky;top:0;z-index:1}
 </style>
 <script>
 (() => {
@@ -627,5 +631,5 @@ document.addEventListener('DOMContentLoaded',()=>{
 <a-entity court-hand="hand:right"></a-entity>
 </a-entity>
 </a-scene>
-<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SANCTUARY v0.7.1</small><h1>Spiral Court</h1><div id="body"><p>Six creative courts. Music, resonance, water, gravity, levitation and sculptable sand.</p><nav><button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button> <button data-place='foundry'>Foundry</button> <button data-place='levitation'>Levitate</button> <button data-place='sand'>Sand</button></nav><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="gongrub" style="touch-action:none">Hold: rub</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: use controller rays or point and pinch court plaques. Touch Tide or the gong with your index finger; sweep the gong for friction tones and rest your palm to damp. Garden stones use ray or pinch. Stay stationary in a clear play area.</p></div></main>
+<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SANCTUARY v0.7.1</small><h1>Spiral Court</h1><p><a href="cliffside-v101.html" style="color:#c4ffe9;font-weight:600">Open the latest Cliffside Sanctuary (v0.10.1)</a></p><div id="body"><p>Six creative courts. Music, resonance, water, gravity, levitation and sculptable sand.</p><nav><button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button> <button data-place='foundry'>Foundry</button> <button data-place='levitation'>Levitate</button> <button data-place='sand'>Sand</button></nav><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="gongrub" style="touch-action:none">Hold: rub</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: use controller rays or point and pinch court plaques. Touch Tide or the gong with your index finger; sweep the gong for friction tones and rest your palm to damp. Garden stones use ray or pinch. Stay stationary in a clear play area.</p></div></main>
 </body></html>
