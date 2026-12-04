@@ -4,7 +4,7 @@
 const KEY='imagination-engine.mycelium.bridge.v1';
 const regions={
   breath:{name:'Breath of Flight',url:'../breath-flight/'},
-  water:{name:'Watersmith',url:'../watersmith-test/'}
+  water:{name:'Cliffside Sanctuary',url:'../watersmith-test/cliffside-v101.html'}
 };
 const other=r=>r==='breath'?'water':'breath';
 const valid=r=>Object.prototype.hasOwnProperty.call(regions,r);
