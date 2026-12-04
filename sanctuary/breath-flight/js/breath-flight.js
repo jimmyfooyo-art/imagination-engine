@@ -20,6 +20,8 @@ AFRAME.registerComponent('breath-flight', {
     this.speedModes = [2, 6, 18];
     this.speedNames = ['Glide', 'Cruise', 'Soar'];
     this.speedMode = 1;
+    this.boostSpeed = 30;
+    this.boostLatched = false;
     this.currentSpeed = 0;
     this.elapsed = 0;
     this.cycles = 0;
@@ -45,17 +47,18 @@ AFRAME.registerComponent('breath-flight', {
       this.particles.push(p);
     }
     this.down = e => {
-      if (['Space','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyF','KeyR','Digit1','Digit2','Digit3','ShiftLeft','ShiftRight'].includes(e.code)) e.preventDefault();
+      if (['Space','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyF','KeyR','Digit1','Digit2','Digit3','ShiftLeft','ShiftRight','KeyB'].includes(e.code)) e.preventDefault();
       this.keys[e.code]=true;
       if(e.repeat) return;
       if(e.code==='Space') this.breathPress('keyboard');
       if(e.code==='KeyF') this.toggleFlight();
       if(e.code==='KeyR') this.reset();
+      if(e.code==='KeyB' && this.state==='flight') this.boostLatched=!this.boostLatched;
       if(['Digit1','Digit2','Digit3'].includes(e.code)) this.speedMode=Number(e.code.slice(-1))-1;
     };
     this.up = e => {this.keys[e.code]=false;if(e.code==='Space')this.breathRelease('keyboard');};
     this.blur = () => {
-      this.keys={};this.stick={x:0,y:0};this.currentSpeed=0;
+      this.keys={};this.stick={x:0,y:0};this.currentSpeed=0;this.boostLatched=false;
       if(this.state==='breathing')this.retryBreath();
     };
     window.addEventListener('keydown',this.down);
@@ -104,10 +107,10 @@ AFRAME.registerComponent('breath-flight', {
   },
   toggleFlight: function(){
     if(this.state==='hover')this.state='flight';
-    else if(this.state==='flight'){this.state='hover';this.currentSpeed=0;}
+    else if(this.state==='flight'){this.state='hover';this.currentSpeed=0;this.boostLatched=false;}
   },
   reset: function(){
-    this.state='idle';this.elapsed=0;this.currentSpeed=0;this.speedMode=1;
+    this.state='idle';this.elapsed=0;this.currentSpeed=0;this.speedMode=1;this.boostLatched=false;
     this.cycles=0;this.retryBreath();
     this.orb.object3D.visible=true;
     this.rig.object3D.position.copy(this.home);
@@ -153,9 +156,9 @@ AFRAME.registerComponent('breath-flight', {
       if(this.state==='hover'){
         this.hint('Weightless!\nF / right trigger: fly\nR / right grip: return');
       }else{
-        const mode=(this.keys.ShiftLeft||this.keys.ShiftRight)?2:this.speedMode;
-        const targetSpeed=this.speedModes[mode];
-        this.hint('Flight: '+this.speedNames[mode]+' ('+targetSpeed+' m/s)\n1/2/3 or stick click: speed\nWASD / right stick: move\nQ/E: rise / descend | F: hover\nShift: boost | R: return');
+        const boosting=!!(this.keys.ShiftLeft||this.keys.ShiftRight||this.boostLatched);
+        const targetSpeed=boosting?this.boostSpeed:this.speedModes[this.speedMode];
+        this.hint('Flight: '+(boosting?'BOOST':this.speedNames[this.speedMode])+' ('+targetSpeed+' m/s)\n1/2/3 or stick click: speed\nWASD / right stick: move\nQ/E: rise / descend | F: hover\nShift: hold boost | B: toggle boost | R: return');
         this.cam.object3D.getWorldQuaternion(this.quat);
         this.direction.set(0,0,-1).applyQuaternion(this.quat);
         this.direction.y=0;
@@ -174,7 +177,9 @@ AFRAME.registerComponent('breath-flight', {
         }else{this.currentSpeed=0;}
         pos.y+=((this.keys.KeyQ?1:0)-(this.keys.KeyE?1:0))*dt*Math.min(3,targetSpeed*0.5);
         pos.y=Math.max(this.home.y,Math.min(8,pos.y));
-        pos.x=Math.max(-25,Math.min(25,pos.x));pos.z=Math.max(-25,Math.min(25,pos.z));
+        // Keep the test flight over the existing 45 m radius terrain.
+        const radial=Math.hypot(pos.x,pos.z);
+        if(radial>42){pos.x*=42/radial;pos.z*=42/radial;}
       }
     }
     this.orb.object3D.scale.setScalar(1+pulse*0.9+charge*0.35);
