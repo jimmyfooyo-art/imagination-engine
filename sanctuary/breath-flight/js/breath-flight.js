@@ -22,6 +22,14 @@ AFRAME.registerComponent('breath-flight', {
     this.speedMode = 1;
     this.currentSpeed = 0;
     this.elapsed = 0;
+    this.cycles = 0;
+    this.breathPhase = 'ready';
+    this.breathTime = 0;
+    this.breathSource = null;
+    // Keep the guide in the player's view instead of leaving it on the platform.
+    this.cam.object3D.add(this.orb.object3D);
+    this.orb.object3D.position.set(0,-0.20,-1.65);
+    this.hud.object3D.position.set(0,0.32,-1.5);
     this.home = new AFRAME.THREE.Vector3(0,0.125,0);
     this.rig.object3D.position.copy(this.home);
     this.direction = new AFRAME.THREE.Vector3();
@@ -40,37 +48,59 @@ AFRAME.registerComponent('breath-flight', {
       if (['Space','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyF','KeyR','Digit1','Digit2','Digit3','ShiftLeft','ShiftRight'].includes(e.code)) e.preventDefault();
       this.keys[e.code]=true;
       if(e.repeat) return;
-      if(e.code==='Space') this.begin();
+      if(e.code==='Space') this.breathPress('keyboard');
       if(e.code==='KeyF') this.toggleFlight();
       if(e.code==='KeyR') this.reset();
       if(['Digit1','Digit2','Digit3'].includes(e.code)) this.speedMode=Number(e.code.slice(-1))-1;
     };
-    this.up = e => {this.keys[e.code]=false;};
-    this.blur = () => {this.keys={};this.stick={x:0,y:0};this.currentSpeed=0;};
+    this.up = e => {this.keys[e.code]=false;if(e.code==='Space')this.breathRelease('keyboard');};
+    this.blur = () => {
+      this.keys={};this.stick={x:0,y:0};this.currentSpeed=0;
+      if(this.state==='breathing')this.retryBreath();
+    };
     window.addEventListener('keydown',this.down);
     window.addEventListener('keyup',this.up);
     window.addEventListener('blur',this.blur);
-    this.onTrigger = () => this.state==='idle' ? this.begin() : this.toggleFlight();
+    this.onTrigger = () => {
+      if(this.state==='idle'||this.state==='breathing')this.breathPress('controller');
+      else this.toggleFlight();
+    };
+    this.onTriggerUp = () => this.breathRelease('controller');
     this.onGrip = () => this.reset();
     this.onStickClick = () => {if(this.state==='flight')this.speedMode=(this.speedMode+1)%this.speedModes.length;};
     this.onStick = e => {this.stick={x:e.detail.x||0,y:e.detail.y||0};};
     this.rightHand=this.el.querySelector('#rightHand');
     if(this.rightHand){
       this.rightHand.addEventListener('triggerdown',this.onTrigger);
+      this.rightHand.addEventListener('triggerup',this.onTriggerUp);
       this.rightHand.addEventListener('gripdown',this.onGrip);
       this.rightHand.addEventListener('thumbstickmoved',this.onStick);
       this.rightHand.addEventListener('thumbstickdown',this.onStickClick);
     }
     this.ready=true;
-    this.hint('SPACE / right trigger: begin\nBreathe gently with the orb');
+    this.hint('Hold SPACE / right trigger to inhale\nRelease to exhale\n3 gentle cycles unlock flight');
   },
   hint: function(s) {
     if(this.lastHint!==s){this.hud.setAttribute('text','value',s);this.lastHint=s;}
   },
-  begin: function(){
-    if(this.state!=='idle')return;
-    this.elapsed=0;
-    this.state='breathing';
+  retryBreath: function(){
+    this.breathPhase='ready';this.breathTime=0;this.breathSource=null;
+  },
+  breathPress: function(source){
+    if(this.state==='idle'){
+      this.cycles=0;this.state='breathing';this.retryBreath();
+    }
+    if(this.state!=='breathing')return;
+    // Starting too early during exhalation retries only the current cycle.
+    if(this.breathPhase==='exhale'){this.retryBreath();}
+    if(this.breathPhase==='ready'){
+      this.breathPhase='inhale';this.breathTime=0;this.breathSource=source;
+    }
+  },
+  breathRelease: function(source){
+    if(this.state!=='breathing'||this.breathPhase!=='inhale'||source!==this.breathSource)return;
+    if(this.breathTime<2.5){this.retryBreath();return;}
+    this.breathPhase='exhale';this.breathTime=0;this.breathSource=null;
   },
   toggleFlight: function(){
     if(this.state==='hover')this.state='flight';
@@ -78,8 +108,10 @@ AFRAME.registerComponent('breath-flight', {
   },
   reset: function(){
     this.state='idle';this.elapsed=0;this.currentSpeed=0;this.speedMode=1;
+    this.cycles=0;this.retryBreath();
+    this.orb.object3D.visible=true;
     this.rig.object3D.position.copy(this.home);
-    this.hint('SPACE / right trigger: begin\nBreathe gently with the orb');
+    this.hint('Hold SPACE / right trigger to inhale\nRelease to exhale\n3 gentle cycles unlock flight');
   },
   tick: function(time,delta){
     if(!this.ready)return;
@@ -87,14 +119,11 @@ AFRAME.registerComponent('breath-flight', {
     const pos=this.rig.object3D.position;
     let charge=0,pulse=0;
     if(this.state==='breathing'){
-      this.elapsed+=dt;
-      const phase=this.elapsed%8;
-      pulse=phase<4?phase/4:(8-phase)/4;
-      charge=Math.min(this.elapsed/24,1);
-      this.hint((phase<4?'Gently inhale':'Gently exhale')+'\nFollow the orb at your own pace\n'+Math.min(3,Math.floor(this.elapsed/8)+1)+' / 3');
-      const target=this.home.y+charge*1.5;
-      pos.y+=Math.min(dt*0.35,Math.max(0,target-pos.y));
-      if(this.elapsed>=24)this.state='hover';
+    this.state='idle';this.elapsed=0;this.currentSpeed=0;this.speedMode=1;
+    this.cycles=0;this.retryBreath();
+    this.orb.object3D.visible=true;
+    this.rig.object3D.position.copy(this.home);
+    this.hint('Hold SPACE / right trigger to inhale\nRelease to exhale\n3 gentle cycles unlock flight');
     }
     if(this.state==='hover'||this.state==='flight'){
       charge=1;
@@ -142,6 +171,7 @@ AFRAME.registerComponent('breath-flight', {
     window.removeEventListener('blur',this.blur);
     if(this.rightHand){
       this.rightHand.removeEventListener('triggerdown',this.onTrigger);
+      this.rightHand.removeEventListener('triggerup',this.onTriggerUp);
       this.rightHand.removeEventListener('gripdown',this.onGrip);
       this.rightHand.removeEventListener('thumbstickmoved',this.onStick);
       this.rightHand.removeEventListener('thumbstickdown',this.onStickClick);
