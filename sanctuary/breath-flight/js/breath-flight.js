@@ -1,0 +1,136 @@
+/* Breath of Flight: guided breathing, keyboard and Quest controller fallback. */
+AFRAME.registerComponent('breath-flight', {
+  init: function () {
+    this.ready = false;
+    this.start = this.start.bind(this);
+    if (this.el.hasLoaded) this.start();
+    else this.el.addEventListener('loaded', this.start, {once:true});
+  },
+  start: function () {
+    this.rig = this.el.querySelector('#rig');
+    this.cam = this.el.querySelector('#camera');
+    this.hud = this.el.querySelector('#hud');
+    this.orb = this.el.querySelector('#breathOrb');
+    this.ring = this.el.querySelector('a-torus');
+    this.cloud = this.el.querySelector('#particles');
+    if (!this.rig || !this.cam || !this.hud || !this.orb || !this.cloud) return;
+    this.keys = {};
+    this.stick = {x:0,y:0};
+    this.state = 'idle';
+    this.elapsed = 0;
+    this.home = new AFRAME.THREE.Vector3(0,0.125,0);
+    this.rig.object3D.position.copy(this.home);
+    this.direction = new AFRAME.THREE.Vector3();
+    this.right = new AFRAME.THREE.Vector3();
+    this.move = new AFRAME.THREE.Vector3();
+    this.quat = new AFRAME.THREE.Quaternion();
+    this.particles = [];
+    for(let i=0;i<24;i++){
+      const p=document.createElement('a-sphere');
+      p.setAttribute('radius',0.025);
+      p.setAttribute('material','shader: flat; color: #78f3ff; transparent: true; opacity: 0.55');
+      this.cloud.appendChild(p);
+      this.particles.push(p);
+    }
+    this.down = e => {
+      if (['Space','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyF','KeyR'].includes(e.code)) e.preventDefault();
+      this.keys[e.code]=true;
+      if(e.repeat) return;
+      if(e.code==='Space') this.begin();
+      if(e.code==='KeyF') this.toggleFlight();
+      if(e.code==='KeyR') this.reset();
+    };
+    this.up = e => {this.keys[e.code]=false;};
+    this.blur = () => {this.keys={};this.stick={x:0,y:0};};
+    window.addEventListener('keydown',this.down);
+    window.addEventListener('keyup',this.up);
+    window.addEventListener('blur',this.blur);
+    this.onTrigger = () => this.state==='idle' ? this.begin() : this.toggleFlight();
+    this.onGrip = () => this.reset();
+    this.onStick = e => {this.stick={x:e.detail.x||0,y:e.detail.y||0};};
+    this.rightHand=this.el.querySelector('#rightHand');
+    if(this.rightHand){
+      this.rightHand.addEventListener('triggerdown',this.onTrigger);
+      this.rightHand.addEventListener('gripdown',this.onGrip);
+      this.rightHand.addEventListener('thumbstickmoved',this.onStick);
+    }
+    this.ready=true;
+    this.hint('SPACE / right trigger: begin\nBreathe gently with the orb');
+  },
+  hint: function(s) {
+    if(this.lastHint!==s){this.hud.setAttribute('text','value',s);this.lastHint=s;}
+  },
+  begin: function(){
+    if(this.state!=='idle')return;
+    this.elapsed=0;
+    this.state='breathing';
+  },
+  toggleFlight: function(){
+    if(this.state==='hover')this.state='flight';
+    else if(this.state==='flight')this.state='hover';
+  },
+  reset: function(){
+    this.state='idle';this.elapsed=0;
+    this.rig.object3D.position.copy(this.home);
+    this.hint('SPACE / right trigger: begin\nBreathe gently with the orb');
+  },
+  tick: function(time,delta){
+    if(!this.ready)return;
+    const dt=Math.min((delta||0)/1000,0.05);
+    const pos=this.rig.object3D.position;
+    let charge=0,pulse=0;
+    if(this.state==='breathing'){
+      this.elapsed+=dt;
+      const phase=this.elapsed%8;
+      pulse=phase<4?phase/4:(8-phase)/4;
+      charge=Math.min(this.elapsed/24,1);
+      this.hint((phase<4?'Gently inhale':'Gently exhale')+'\nFollow the orb at your own pace\n'+Math.min(3,Math.floor(this.elapsed/8)+1)+' / 3');
+      const target=this.home.y+charge*1.5;
+      pos.y+=Math.min(dt*0.35,Math.max(0,target-pos.y));
+      if(this.elapsed>=24)this.state='hover';
+    }
+    if(this.state==='hover'||this.state==='flight'){
+      charge=1;
+      if(this.state==='hover'){
+        this.hint('Weightless!\nF / right trigger: fly\nR / right grip: return');
+      }else{
+        this.hint('Flight\nWASD / right stick: move\nQ/E: rise / descend\nF: hover | R: return');
+        this.cam.object3D.getWorldQuaternion(this.quat);
+        this.direction.set(0,0,-1).applyQuaternion(this.quat);
+        this.direction.y=0;
+        if(this.direction.lengthSq()>0.00001)this.direction.normalize();
+        this.right.set(-this.direction.z,0,this.direction.x);
+        const sx=Math.abs(this.stick.x)>0.2?this.stick.x:0;
+        const sy=Math.abs(this.stick.y)>0.2?this.stick.y:0;
+        const forward=(this.keys.KeyW?1:0)-(this.keys.KeyS?1:0)-sy;
+        const lateral=(this.keys.KeyD?1:0)-(this.keys.KeyA?1:0)+sx;
+        this.move.copy(this.direction).multiplyScalar(forward).addScaledVector(this.right,lateral);
+        if(this.move.lengthSq()>1)this.move.normalize();
+        pos.addScaledVector(this.move,dt*1.25);
+        pos.y+=((this.keys.KeyQ?1:0)-(this.keys.KeyE?1:0))*dt*0.6;
+        pos.y=Math.max(this.home.y,Math.min(8,pos.y));
+        pos.x=Math.max(-25,Math.min(25,pos.x));pos.z=Math.max(-25,Math.min(25,pos.z));
+      }
+    }
+    this.orb.object3D.scale.setScalar(1+pulse*0.9+charge*0.35);
+    if(this.ring)this.ring.setAttribute('material','emissiveIntensity',0.6+charge*1.4);
+    this.particles.forEach((p,i)=>{
+      const angle=i*Math.PI*2/24+time*0.0002;
+      const radius=1.1+0.2*Math.sin(time*0.001+i);
+      p.object3D.position.set(Math.cos(angle)*radius,0.4+(i%6)*0.2+0.12*Math.sin(time*0.002+i),Math.sin(angle)*radius);
+      p.object3D.scale.setScalar(0.7+charge*1.4);
+    });
+  },
+  remove: function(){
+    this.el.removeEventListener('loaded',this.start);
+    if(!this.ready)return;
+    window.removeEventListener('keydown',this.down);
+    window.removeEventListener('keyup',this.up);
+    window.removeEventListener('blur',this.blur);
+    if(this.rightHand){
+      this.rightHand.removeEventListener('triggerdown',this.onTrigger);
+      this.rightHand.removeEventListener('gripdown',this.onGrip);
+      this.rightHand.removeEventListener('thumbstickmoved',this.onStick);
+    }
+  }
+});
