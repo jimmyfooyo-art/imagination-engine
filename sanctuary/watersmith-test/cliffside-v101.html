@@ -8,8 +8,13 @@
 <script src="sand-sanctuary-v080.js?v=080"></script>
 <script src="grand-sanctuary-v101.js?v=101"></script>
 <script src="landscape-v101.js?v=101"></script>
+<script src="../shared/mycelial-bridge.js?v=2"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#071c23;color:#e5fcf4;font:15px system-ui}#hud{position:fixed;z-index:3;left:12px;top:12px;max-width:min(390px,calc(100% - 24px));background:#091d25e8;border:1px solid #48736d;border-radius:16px;padding:14px;box-shadow:0 4px 24px #0005}h1{font-size:24px;margin:3px 0}small{color:#9ebdb9}p{margin:7px 0}button{color:#ecfff5;background:#163d43;border:1px solid #4d8b84;border-radius:9px;padding:9px;cursor:pointer}button:focus-visible{outline:3px solid white}#keys{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:8px 0}#keys button{padding:9px 3px}#status{min-height:2.5em;color:#bce9df}#hud[hidden]{display:none}label{display:flex;align-items:center;gap:6px}input[type=range]{width:100px}#note{font-size:12px}#collapse{float:right}#body[hidden]{display:none}
+
+/* Keep the entire control panel reachable on short displays. */
+#hud{max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4d8b84 #091d25;touch-action:pan-y}
+#collapse{position:sticky;top:0;z-index:1}
 </style>
 <script>
 (() => {
@@ -625,7 +630,7 @@ document.addEventListener('DOMContentLoaded',()=>{
 })();
 </script></head>
 <body>
-<a-scene renderer="antialias:true;colorManagement:true" webxr="referenceSpaceType:local-floor;optionalFeatures:hand-tracking" xr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false">
+<a-scene mycelial-bridge="region: water" renderer="antialias:true;colorManagement:true" webxr="referenceSpaceType:local-floor;optionalFeatures:hand-tracking" xr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false">
 <a-sky src="../v0.1/assets/ocean-lookout.jpg" radius="100"></a-sky>
 <a-entity light="type:hemisphere;color:#d5efe9;groundColor:#475655;intensity:1.05"></a-entity>
 <a-entity light="type:directional;color:#ffefce;intensity:1.35" position="-3 5 -2"></a-entity>
