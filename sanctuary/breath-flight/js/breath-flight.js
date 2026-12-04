@@ -17,6 +17,10 @@ AFRAME.registerComponent('breath-flight', {
     this.keys = {};
     this.stick = {x:0,y:0};
     this.state = 'idle';
+    this.speedModes = [2, 6, 18];
+    this.speedNames = ['Glide', 'Cruise', 'Soar'];
+    this.speedMode = 1;
+    this.currentSpeed = 0;
     this.elapsed = 0;
     this.home = new AFRAME.THREE.Vector3(0,0.125,0);
     this.rig.object3D.position.copy(this.home);
@@ -33,26 +37,29 @@ AFRAME.registerComponent('breath-flight', {
       this.particles.push(p);
     }
     this.down = e => {
-      if (['Space','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyF','KeyR'].includes(e.code)) e.preventDefault();
+      if (['Space','KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyF','KeyR','Digit1','Digit2','Digit3','ShiftLeft','ShiftRight'].includes(e.code)) e.preventDefault();
       this.keys[e.code]=true;
       if(e.repeat) return;
       if(e.code==='Space') this.begin();
       if(e.code==='KeyF') this.toggleFlight();
       if(e.code==='KeyR') this.reset();
+      if(['Digit1','Digit2','Digit3'].includes(e.code)) this.speedMode=Number(e.code.slice(-1))-1;
     };
     this.up = e => {this.keys[e.code]=false;};
-    this.blur = () => {this.keys={};this.stick={x:0,y:0};};
+    this.blur = () => {this.keys={};this.stick={x:0,y:0};this.currentSpeed=0;};
     window.addEventListener('keydown',this.down);
     window.addEventListener('keyup',this.up);
     window.addEventListener('blur',this.blur);
     this.onTrigger = () => this.state==='idle' ? this.begin() : this.toggleFlight();
     this.onGrip = () => this.reset();
+    this.onStickClick = () => {if(this.state==='flight')this.speedMode=(this.speedMode+1)%this.speedModes.length;};
     this.onStick = e => {this.stick={x:e.detail.x||0,y:e.detail.y||0};};
     this.rightHand=this.el.querySelector('#rightHand');
     if(this.rightHand){
       this.rightHand.addEventListener('triggerdown',this.onTrigger);
       this.rightHand.addEventListener('gripdown',this.onGrip);
       this.rightHand.addEventListener('thumbstickmoved',this.onStick);
+      this.rightHand.addEventListener('thumbstickdown',this.onStickClick);
     }
     this.ready=true;
     this.hint('SPACE / right trigger: begin\nBreathe gently with the orb');
@@ -67,10 +74,10 @@ AFRAME.registerComponent('breath-flight', {
   },
   toggleFlight: function(){
     if(this.state==='hover')this.state='flight';
-    else if(this.state==='flight')this.state='hover';
+    else if(this.state==='flight'){this.state='hover';this.currentSpeed=0;}
   },
   reset: function(){
-    this.state='idle';this.elapsed=0;
+    this.state='idle';this.elapsed=0;this.currentSpeed=0;this.speedMode=1;
     this.rig.object3D.position.copy(this.home);
     this.hint('SPACE / right trigger: begin\nBreathe gently with the orb');
   },
@@ -94,7 +101,9 @@ AFRAME.registerComponent('breath-flight', {
       if(this.state==='hover'){
         this.hint('Weightless!\nF / right trigger: fly\nR / right grip: return');
       }else{
-        this.hint('Flight\nWASD / right stick: move\nQ/E: rise / descend\nF: hover | R: return');
+        const mode=(this.keys.ShiftLeft||this.keys.ShiftRight)?2:this.speedMode;
+        const targetSpeed=this.speedModes[mode];
+        this.hint('Flight: '+this.speedNames[mode]+' ('+targetSpeed+' m/s)\n1/2/3 or stick click: speed\nWASD / right stick: move\nQ/E: rise / descend | F: hover\nShift: boost | R: return');
         this.cam.object3D.getWorldQuaternion(this.quat);
         this.direction.set(0,0,-1).applyQuaternion(this.quat);
         this.direction.y=0;
@@ -106,8 +115,12 @@ AFRAME.registerComponent('breath-flight', {
         const lateral=(this.keys.KeyD?1:0)-(this.keys.KeyA?1:0)+sx;
         this.move.copy(this.direction).multiplyScalar(forward).addScaledVector(this.right,lateral);
         if(this.move.lengthSq()>1)this.move.normalize();
-        pos.addScaledVector(this.move,dt*1.25);
-        pos.y+=((this.keys.KeyQ?1:0)-(this.keys.KeyE?1:0))*dt*0.6;
+        // Ramp speed gently, but stop immediately when movement input is released.
+        if(this.move.lengthSq()>0.00001){
+          this.currentSpeed+=(targetSpeed-this.currentSpeed)*(1-Math.exp(-4*dt));
+          pos.addScaledVector(this.move,dt*this.currentSpeed);
+        }else{this.currentSpeed=0;}
+        pos.y+=((this.keys.KeyQ?1:0)-(this.keys.KeyE?1:0))*dt*Math.min(3,targetSpeed*0.5);
         pos.y=Math.max(this.home.y,Math.min(8,pos.y));
         pos.x=Math.max(-25,Math.min(25,pos.x));pos.z=Math.max(-25,Math.min(25,pos.z));
       }
@@ -131,6 +144,7 @@ AFRAME.registerComponent('breath-flight', {
       this.rightHand.removeEventListener('triggerdown',this.onTrigger);
       this.rightHand.removeEventListener('gripdown',this.onGrip);
       this.rightHand.removeEventListener('thumbstickmoved',this.onStick);
+      this.rightHand.removeEventListener('thumbstickdown',this.onStickClick);
     }
   }
 });
