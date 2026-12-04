@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sand Sanctuary · Imagination Engine v0.7.1</title>
 <script src="../v0.1/vendor/aframe-v1.7.1.min.js"></script>
+<script src="../shared/mycelial-bridge.js?v=1"></script>
 <script src="elemental-playground-v070.js?v=070"></script>
 <script src="stone-foundry-v062.js?v=062"></script>
 <script src="levitation-lab-v064.js?v=064"></script>
@@ -608,7 +609,7 @@ document.addEventListener('DOMContentLoaded',()=>{
 })();
 </script></head>
 <body>
-<a-scene renderer="antialias:true;colorManagement:true" webxr="referenceSpaceType:local-floor;optionalFeatures:hand-tracking" xr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false">
+<a-scene mycelial-bridge="region: water" renderer="antialias:true;colorManagement:true" webxr="referenceSpaceType:local-floor;optionalFeatures:hand-tracking" xr-mode-ui="enabled:false" device-orientation-permission-ui="enabled:false">
 <a-sky src="../v0.1/assets/ocean-lookout.jpg" radius="100"></a-sky>
 <a-entity light="type:hemisphere;color:#d5efe9;groundColor:#475655;intensity:1.05"></a-entity>
 <a-entity light="type:directional;color:#ffefce;intensity:1.35" position="-3 5 -2"></a-entity>
