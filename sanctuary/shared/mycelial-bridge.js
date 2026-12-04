@@ -78,7 +78,7 @@ AFRAME.registerComponent('mycelial-bridge',{
    // Desktop controls are deliberately independent of each prototype's HUD.
    this.panel=document.createElement('aside');
    this.panel.setAttribute('aria-label','Mycelial network');
-   this.panel.style.cssText='position:fixed;z-index:20;right:10px;bottom:12px;max-width:min(310px,calc(100vw - 20px));padding:10px 12px;border:1px solid #509d88;border-radius:12px;background:#102a28f2;color:#e2fff1;font:13px system-ui;box-shadow:0 3px 16px #0005';
+   this.panel.style.cssText='position:fixed;z-index:20;right:10px;top:12px;max-width:min(310px,calc(100vw - 20px));padding:10px 12px;border:1px solid #509d88;border-radius:12px;background:#102a28f2;color:#e2fff1;font:13px system-ui;box-shadow:0 3px 16px #0005';
    const title=document.createElement('strong');title.textContent='MYCELIAL GATEWAY';this.panel.appendChild(title);
    this.message=document.createElement('div');this.message.setAttribute('role','status');this.message.style.cssText='margin:6px 0;line-height:1.35';this.panel.appendChild(this.message);
    const button=(fn)=>{const b=document.createElement('button');b.type='button';b.style.cssText='margin:3px 5px 3px 0;padding:8px;border:1px solid #67ab98;border-radius:7px;background:#214b42;color:white;cursor:pointer';b.onclick=fn;this.panel.appendChild(b);return b;};
