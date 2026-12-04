@@ -5,6 +5,7 @@
   <title>Imagination Engine — Sanctuary v0.2</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+<script src="../shared/mycelial-bridge.js?v=1"></script>
   <script src="js/breath-flight.js"></script>
   <script src="js/mycelial-gifts.js?v=1"></script>
   <style>
@@ -12,7 +13,7 @@
   </style>
 </head>
 <body>
-  <a-scene
+  <a-scene mycelial-bridge="region: breath"
     background="color: #070b12"
     renderer="colorManagement: true; physicallyCorrectLights: true"
     breath-flight
