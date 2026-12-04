@@ -119,11 +119,34 @@ AFRAME.registerComponent('breath-flight', {
     const pos=this.rig.object3D.position;
     let charge=0,pulse=0;
     if(this.state==='breathing'){
-    this.state='idle';this.elapsed=0;this.currentSpeed=0;this.speedMode=1;
-    this.cycles=0;this.retryBreath();
-    this.orb.object3D.visible=true;
-    this.rig.object3D.position.copy(this.home);
-    this.hint('Hold SPACE / right trigger to inhale\nRelease to exhale\n3 gentle cycles unlock flight');
+      const progress='\nCompleted breaths: '+this.cycles+' / 3';
+      charge=this.cycles/3;
+      if(this.breathPhase==='ready'){
+        this.hint('Ready? Hold to inhale gently'+progress);
+      }else if(this.breathPhase==='inhale'){
+        this.breathTime+=dt;
+        pulse=Math.min(this.breathTime/4,1);
+        this.hint((this.breathTime<4?'Inhale gently':'Release and exhale gently')+progress);
+      }else if(this.breathPhase==='exhale'){
+        this.breathTime+=dt;
+        pulse=Math.max(0,1-this.breathTime/4);
+        this.hint('Exhale gently - keep button released'+progress);
+        if(this.breathTime>=4){
+          this.cycles++;
+          this.retryBreath();
+          if(this.cycles>=3){
+            this.state='rising';
+            this.orb.object3D.visible=false;
+          }
+        }
+      }
+    }
+    if(this.state==='rising'){
+      charge=1;
+      this.hint('Three breaths complete!\nYou are becoming weightless...');
+      const target=this.home.y+1.5;
+      pos.y=Math.min(target,pos.y+dt*0.45);
+      if(pos.y>=target-0.001)this.state='hover';
     }
     if(this.state==='hover'||this.state==='flight'){
       charge=1;
