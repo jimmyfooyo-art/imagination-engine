@@ -13,6 +13,8 @@ const D=window.ResonanceDome={C,maps,order,local,world,apply,contains,court,walk
 hit(side,p,prev,armed,speed){const set=this.contacts[side];if(!armed){set.clear();return;}const v=p.clone().sub(prev),den=v.lengthSq();for(let i=0;i<this.halo.length;i++){const h=this.halo[i],q=h.center.clone().sub(prev),nearest=prev.clone().addScaledVector(v,den?Math.max(0,Math.min(1,q.dot(v)/den)):0);if(nearest.distanceTo(h.center)<.165&&!set.has(i)&&speed>.035)this.play(i,Math.min(.9,.28+speed*.24));if(p.distanceTo(h.center)<.19)set.add(i);else set.delete(i);}},
 play(i,velocity=.6){const h=this.halo[i];if(!h||performance.now()-h.last<125)return;h.last=performance.now();const a=window.ResonanceAudio;a?.unlock().then(ok=>{if(ok)a.modal({source:'Halo',noteIndex:i,frequency:h.f,modes:[{ratio:1,amp:.8,decay:1.5},{ratio:3.99,amp:.20,decay:.38},{ratio:9.1,amp:.06,decay:.12}],velocity,duration:1.6,pan:0});}).catch(()=>{});h.energy=1;this.energy=1;const status=document.getElementById('status');if(status)status.textContent='Harmonic Halo · '+h.label;}};
 D.places.halo=[C.x,C.z+2.15];D.places.threshold=[C.x,C.z+10.3];
+// One pool definition shared by geometry and water collision.
+D.reflectionPool={x:maps.reflection.p.x,z:maps.reflection.p.z,r:1.05,y:.07+.035/2,depth:.035};
 AFRAME.registerComponent('resonance-dome',{init(){
 const scene=this.el.sceneEl,root=new T.Group();root.position.copy(C);this.el.object3D.add(root);
 const tex=(n,r)=>{const t=new T.TextureLoader().load('../v0.1/assets/'+n);t.colorSpace=T.SRGBColorSpace;t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(r,r);return t;};
@@ -34,7 +36,9 @@ for(let k=0;k<3;k++){const pts=[];for(let j=0;j<=24;j++){const a=j*Math.PI/24;pt
 label('THE RESONANCE DOME',0,3.25,10.1,180,4.1);
 portal('RETURN TO SANCTUARY',C.x,1.38,C.z+11.25,180,'threshold',()=>window.ResonanceGo?.('arrival'));portal('ENTER RESONANCE DOME',0,1.5,6.55,0,'arrival',()=>window.ResonanceGo?.('threshold'));
 const bp=maps.breath.p.clone().sub(C),rp=maps.reflection.p.clone().sub(C);this.breath=mesh(new T.SphereGeometry(.17,24,16),new T.MeshStandardMaterial({color:0x99e4c8,emissive:0x3baf91,emissiveIntensity:.65,roughness:.26}),bp.x,1.1,bp.z);label('Breathe at your own pace',bp.x,1.73,bp.z,-144,2.5);
-mesh(new T.CylinderGeometry(1.05,1.05,.035,64),new T.MeshStandardMaterial({color:0x237b79,metalness:.65,roughness:.15,emissive:0x16413d,emissiveIntensity:.26}),rp.x,.07,rp.z);ring(1.08,.035,gold,.09,rp.x,rp.z);
+const pool=D.reflectionPool;
+this.reflectionWater=mesh(new T.CylinderGeometry(pool.r,pool.r,pool.depth,64),new T.MeshStandardMaterial({color:0x237b79,metalness:.65,roughness:.15,emissive:0x16413d,emissiveIntensity:.26}),pool.x-C.x,pool.y-pool.depth/2,pool.z-C.z);
+ring(1.08,.035,gold,.09,rp.x,rp.z);
 mesh(new T.CylinderGeometry(.65,.83,.31,48),rock,0,.155,0);ring(.66,.025,teal,.32);
 this.sphere=mesh(new T.SphereGeometry(.47,48,32),new T.MeshStandardMaterial({color:0xb9c0ba,metalness:.74,roughness:.32,emissive:0x244e43,emissiveIntensity:.18}),0,1.04,0);
 const marks=new T.Group();this.sphere.add(marks);
@@ -45,7 +49,7 @@ for(let i=0;i<count;i++){const a=i*tau/count,x=radius*Math.sin(a),z=-radius*Math
 mesh(new T.CylinderGeometry(.008,.008,top-barTop,6),gold,x,(top+barTop)/2,z);
 const e=document.createElement('a-box');e.setAttribute('position',(C.x+x)+' '+y+' '+(C.z+z));e.setAttribute('rotation','0 '+(-a*180/Math.PI)+' 0');e.setAttribute('width',.245);e.setAttribute('height',len);e.setAttribute('depth',.095);e.setAttribute('material','src:url(../v0.1/assets/wood_planks.jpg);color:#bc986b;roughness:.67;emissive:#68d8b8;emissiveIntensity:.035');e.setAttribute('class','playable');scene.appendChild(e);e.addEventListener('click',()=>D.play(i));const name=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][midi[i]%12]+(Math.floor(midi[i]/12)-1);label(name,x*1.17,y-.30,z*1.17,180-a*180/Math.PI,.48);D.halo.push({e,center:V(C.x+x,y,C.z+z),f:440*Math.pow(2,(midi[i]-69)/12),label:name,last:-1000,energy:0});}
 ring(1.65,.018,teal,.022);ring(2,.012,gold,.021);label('HARMONIC HALO | Touch or sweep the notes',0,2.75,-1.65,0,3.5);const light=new T.PointLight(0xffd69e,18,16,2);light.position.set(0,4.6,0);root.add(light);
-},tick(t,delta){const dt=Math.min((delta||16)/1000,.05),quiet=window.WatersmithWorld?.quiet();if(!this.sphere)return;D.energy=Math.max(0,(D.energy||0)-dt*.9);this.sphere.material.emissiveIntensity=.18+(quiet?0:D.energy*.75);if(!quiet&&D.energy>.03)this.sphere.rotation.y+=dt*.20*D.energy;this.breath.scale.setScalar(quiet?1:1+.27*Math.sin(t*tau/8000));for(const h of D.halo){if(h.energy<=0)continue;h.energy=Math.max(0,h.energy-dt*2.8);h.e.setAttribute('material','emissiveIntensity',.035+(quiet?0:h.energy*.7));h.e.object3D.rotation.z=quiet?0:Math.sin(h.energy*15)*h.energy*.055;}}});
+},tick(t,delta){const dt=Math.min((delta||16)/1000,.05),quiet=window.WatersmithWorld?.quiet();if(!this.sphere)return;D.reflectionEnergy=Math.max(0,(D.reflectionEnergy||0)-dt*.45);if(this.reflectionWater)this.reflectionWater.material.emissiveIntensity=.26+(quiet?0:D.reflectionEnergy*.55);D.energy=Math.max(0,(D.energy||0)-dt*.9);this.sphere.material.emissiveIntensity=.18+(quiet?0:D.energy*.75);if(!quiet&&D.energy>.03)this.sphere.rotation.y+=dt*.20*D.energy;this.breath.scale.setScalar(quiet?1:1+.27*Math.sin(t*tau/8000));for(const h of D.halo){if(h.energy<=0)continue;h.energy=Math.max(0,h.energy-dt*2.8);h.e.setAttribute('material','emissiveIntensity',.035+(quiet?0:h.energy*.7));h.e.object3D.rotation.z=quiet?0:Math.sin(h.energy*15)*h.energy*.055;}}});
 })();
 </script>
 <script>
@@ -72,6 +76,7 @@ function hitSurface(a,b){
   {y:.82,test:p=>{const q=ResonanceDome.local("foundry",p);return Math.abs(q.x)<.69&&Math.abs(q.z-3.72)<.35;},kind:'bench'},
   {y:GARDEN.y,test:p=>inPool(ResonanceDome.local("garden",p),GARDEN),kind:'garden'},
   {y:TIDE.y,test:p=>inPool(ResonanceDome.local("tide",p),TIDE),kind:'tide'},
+  {y:ResonanceDome.reflectionPool.y,test:p=>inPool(p,ResonanceDome.reflectionPool),kind:'reflectionPool'},
   {y:.025,test:p=>p.x>-25,kind:'ground'},
   {y:-11.251,test:p=>Math.hypot(p.x+35,p.z-29.65)<1.48,kind:'rootPool'},
   {y:-11.475,test:p=>p.x>=-40&&p.x<=-30&&p.z>=24.5&&p.z<=36.5,kind:'rootGround'}
@@ -193,6 +198,12 @@ AFRAME.registerComponent('watersmith',{
   if(kind==='soil')this.ring(p,.047);
   if(kind==='bench')this.ring(p,.05);
   if(kind==='arrivalPool')this.ring(p,.26);
+  if(kind==='reflectionPool'){
+   const pool=ResonanceDome.reflectionPool,margin=pool.r-Math.hypot(p.x-pool.x,p.z-pool.z);
+   // Reuse pooled rings, limiting their radius to the visible water boundary.
+   if(margin>.025)this.ring(p,Math.min(.28,(margin-.015)/1.3));
+   if(!quiet())ResonanceDome.reflectionEnergy=Math.min(1,(ResonanceDome.reflectionEnergy||0)+.14);
+  }
   if(kind==='rootPool'){this.ring(p,.31);this.el.sceneEl.emit('root-watered',{position:p.clone()},false);}
   if(kind==='rootGround'||kind==='ground')this.ring(p,.08);
  },
