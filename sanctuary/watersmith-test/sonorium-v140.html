@@ -1032,8 +1032,25 @@ const state={volume:.45,quiet:false,history:[],found:new Set(),lastEvent:{},last
 try{state.found=new Set(JSON.parse(localStorage.getItem('spiral-court-discoveries')||'[]'));}catch(e){}
 const positions=[],bars=[],waves=[];
 let poolMaterial,core,world,plaque;
+// Modal voice budget: 20 active notes, plus at most 4 short release tails.
+const VOICE_LIMIT=20, RELEASE_LIMIT=4, ATTACK_GUARD=.08;
+const VOICE_RESERVE={live:8,track0:6,track1:6};
 const audio={
- ctx:null,master:null,comp:null,voices:new Set(),
+ ctx:null,master:null,comp:null,voices:new Set(),releasing:new Set(),
+ reserveVoice(lane,now){
+  if(this.voices.size<VOICE_LIMIT)return true;
+  const counts={live:0,track0:0,track1:0};
+  for(const v of this.voices)counts[v.lane]++;
+  const eligible=[...this.voices].filter(v=>now-v.start>=ATTACK_GUARD);
+  // Borrow unused slots, but reclaim only from a lane over its reservation.
+  // Otherwise replace a tail in the incoming lane, never another protected lane.
+  let candidates=counts[lane]<VOICE_RESERVE[lane]?eligible.filter(v=>v.lane!==lane&&counts[v.lane]>VOICE_RESERVE[v.lane]):[];
+  if(!candidates.length)candidates=eligible.filter(v=>v.lane===lane);
+  if(!candidates.length)return false;
+  const level=v=>v.velocity*Math.exp(-7*Math.max(0,now-v.start)/Math.max(.06,v.decay));
+  candidates.sort((a,b)=>level(a)-level(b)||a.start-b.start);
+  candidates[0].stop();return true;
+ },
  async unlock(){
   if(!this.ctx){
    const C=window.AudioContext||window.webkitAudioContext;if(!C)return false;
@@ -1046,26 +1063,41 @@ const audio={
  },
  setVolume(v){if(this.master)this.master.gain.setTargetAtTime(v*.28,this.ctx.currentTime,.08)},
  // Shared modal synthesizer: instruments supply mode ratios, decay, and strike-dependent amplitudes.
- modal({frequency,modes,velocity=.45,position=0,pan=0,duration=1.8,source=null,noteIndex=null,when=null}){
+ modal({frequency,modes,velocity=.45,position=0,pan=0,duration=1.8,source=null,noteIndex=null,when=null,track=null}){
   if(!this.ctx||this.ctx.state!=='running'||state.volume===0)return;
-  const c=this.ctx,t=when===null?c.currentTime:Math.max(c.currentTime,when),group=c.createGain();group.gain.value=.32*clamp(velocity,.08,1);
+  const c=this.ctx,t=when===null?c.currentTime:Math.max(c.currentTime,when);
   if(source&&when===null)window.Sonorium?.capture({frequency,modes,velocity,position,pan,duration,source,noteIndex},t);
+  const lane=track===0?'track0':track===1?'track1':'live';
+  const audibleModes=modes.filter(m=>frequency*m.ratio>0&&frequency*m.ratio<=c.sampleRate*.44);
+  if(!audibleModes.length||!this.reserveVoice(lane,c.currentTime))return;
+  const group=c.createGain();group.gain.value=.32*clamp(velocity,.08,1);
   let output=group;if(c.createStereoPanner){const stereo=c.createStereoPanner();stereo.pan.value=clamp(pan,-1,1);group.connect(stereo);output=stereo;}
-  output.connect(this.master);const nodes=[];
-  for(const m of modes){
-   const f=frequency*m.ratio;if(f>c.sampleRate*.44)continue;
+  output.connect(this.master);const nodes=[],gains=[];
+  for(const m of audibleModes){
+   const f=frequency*m.ratio;
    const osc=c.createOscillator(),g=c.createGain();
    const amp=Math.max(.0002,m.amp*(1+position*(m.ratio-1)*.07));
    const decay=Math.min(duration,m.decay||duration);
    osc.type='sine';osc.frequency.value=f;
    g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(amp,t+.008);
    g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(.06,decay));
-   osc.connect(g).connect(group);osc.start(t);osc.stop(t+Math.max(.08,decay)+.02);nodes.push(osc);
+   osc.connect(g).connect(group);osc.start(t);osc.stop(t+Math.max(.08,decay)+.02);nodes.push(osc);gains.push(g);
   }
-  const voice={group,nodes,stop(){group.gain.setTargetAtTime(0,c.currentTime,.045);}};
+  const engine=this;
+  let remaining=nodes.length,disposed=false,retiring=false;
+  const voice={group,nodes,lane,start:t,velocity:clamp(velocity,.08,1),decay:Math.max(...audibleModes.map(m=>Math.min(duration,m.decay||duration))),
+   dispose(){if(disposed)return;disposed=true;engine.voices.delete(voice);engine.releasing.delete(voice);for(const n of nodes){n.onended=null;try{n.disconnect();}catch{}}for(const g of gains)g.disconnect();group.disconnect();if(output!==group)output.disconnect();},
+   stop(){if(disposed||retiring)return;retiring=true;engine.voices.delete(voice);
+    // Cancel scheduled notes immediately; fade sounding tails briefly to avoid clicks.
+    const now=c.currentTime;
+    if(t>now){for(const n of nodes){try{n.stop(now);}catch{}}voice.dispose();return;}
+    while(engine.releasing.size>=RELEASE_LIMIT){const old=engine.releasing.values().next().value;for(const n of old.nodes){try{n.stop(now);}catch{}}old.dispose();}
+    engine.releasing.add(voice);group.gain.setTargetAtTime(0,now,.004);
+    for(const n of nodes){try{n.stop(now+.02);}catch{}}
+   }
+  };
+  for(const n of nodes)n.onended=()=>{if(--remaining===0)voice.dispose();};
   this.voices.add(voice);
-  if(this.voices.size>20){const old=this.voices.values().next().value;old.stop();this.voices.delete(old);}
-  setTimeout(()=>{group.disconnect();if(output!==group)output.disconnect();this.voices.delete(voice)},(duration+.15+Math.max(0,t-c.currentTime))*1000);
   return voice;
  },
  strike(note,velocity,position=.4){
@@ -1646,7 +1678,7 @@ function clearVoices(track=null){
  const now=clock();
  owned=owned.filter(v=>{
   if(track!==null&&v.track!==track)return true;
-  if(v.voice){v.voice.stop();for(const n of v.voice.nodes||[]){try{n.stop(now+.012);}catch{}}}
+  if(v.voice)v.voice.stop();
   if(v.osc){try{v.osc.stop(now+.012);}catch{}}
   return false;
  });
@@ -1714,7 +1746,7 @@ function tick(){
    const e=t.events[t.index],when=epoch+t.cycle*length+e.offset;
    // Play the old take while armed, but silence it during its replacement pass.
    if(when>horizon||(pending?.track===k&&when>=pending.start))break;
-   if(when>=now-.10){const voice=A().modal({...e.sound,source:null,when});if(voice){owned.push({voice,track:k,end:when+e.sound.duration+.2});visualQueue.push({when,track:k,sound:e.sound});}}
+   if(when>=now-.10){const voice=A().modal({...e.sound,source:null,when,track:k});if(voice){owned.push({voice,track:k,end:when+e.sound.duration+.2});visualQueue.push({when,track:k,sound:e.sound});}}
    if(++t.index===t.events.length){t.index=0;t.cycle++;}
   }
  }
