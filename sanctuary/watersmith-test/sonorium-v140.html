@@ -1156,7 +1156,7 @@ function gongContactSample(q,prior,dt,held){
  const mix=crossing?clamp((before-.018)/Math.max(.0001,before-gap),0,1):1;
  const x=prior.x+(q.x-prior.x)*mix,y=prior.y+(q.y-prior.y)*mix;
  const hit=!held&&crossing&&Math.hypot(x,y)<.742;
- return {gap,velocity,x,y,hit,contact:hit||(r<.75&&gap>-.16&&gap<(held?.048:.025))};
+ return {gap,velocity,x,y,hit,contact:hit||(held&&r<.75&&gap<.048)};
 }
 function strikeWeights(r,a,speed){
  const low=Math.pow(1-r,2.5),high=Math.pow(r,1.55),mid=Math.max(0,1-Math.abs(r-.52)*2.15);
