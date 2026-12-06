@@ -1659,7 +1659,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  ['pointerup','pointercancel','lostpointercapture'].forEach(type=>demo.addEventListener(type,stopDemo));
  window.addEventListener('blur',stopDemo);
  scene.addEventListener('enter-vr',()=>{$('hud').hidden=true;});scene.addEventListener('exit-vr',()=>{$('hud').hidden=false;});
- document.addEventListener('visibilitychange',()=>{if(document.hidden){stopDemo();gong.damp();}if(audio.ctx){if(document.hidden)audio.setVolume(0);else audio.setVolume(state.volume);}});
+ document.addEventListener('visibilitychange',()=>{const xr=scene.renderer?.xr?.getSession?.();const hidden=xr?xr.visibilityState==='hidden'||xr.visibilityState==='visible-blurred':document.hidden;if(hidden){stopDemo();gong.damp();}if(audio.ctx)audio.setVolume(hidden?0:state.volume);});
 });
 })();
 </script>
@@ -1671,6 +1671,15 @@ document.addEventListener('DOMContentLoaded',()=>{
 const BPM=100, beat=60/BPM, length=16*beat, lookahead=.12;
 const tracks=[{events:[],cycle:0,index:0},{events:[],cycle:0,index:0}];
 let epoch=null, pending=null, timer=null, nextBeat=-4, clickOn=true, busy=false, message='Ready', lastUI='', owned=[], visualQueue=[];
+let generation=0, observedContext=null, observedSession=null;
+function activeSession(){return document.querySelector('a-scene')?.renderer?.xr?.getSession?.()||null;}
+function interrupted(){const s=activeSession();return s?s.visibilityState==='hidden'||s.visibilityState==='visible-blurred':document.hidden;}
+function stopIfActive(reason){if(epoch!==null||busy||pending)stop(reason);}
+function audioStateChanged(){if(observedContext?.state!=='running')stopIfActive('Audio interrupted; loops retained');}
+function observeAudio(){const c=A()?.ctx;if(!c||c===observedContext)return;observedContext?.removeEventListener('statechange',audioStateChanged);observedContext=c;c.addEventListener('statechange',audioStateChanged);}
+function xrVisibilityChanged(){if(interrupted())stopIfActive('VR interrupted; loops retained');}
+function observeSession(){const s=activeSession();if(s===observedSession)return;observedSession?.removeEventListener('visibilitychange',xrVisibilityChanged);observedSession=s;s?.addEventListener('visibilitychange',xrVisibilityChanged);}
+function detachSession(){observedSession?.removeEventListener('visibilitychange',xrVisibilityChanged);observedSession=null;}
 const A=()=>window.ResonanceAudio, clock=()=>A()?.ctx?.currentTime??0;
 function label(t){return t.events.length?[...new Set(t.events.map(e=>e.sound.source))].join('+')+' '+t.events.length+' notes':'empty';}
 function clearVoices(track=null){
@@ -1679,12 +1688,14 @@ function clearVoices(track=null){
  owned=owned.filter(v=>{
   if(track!==null&&v.track!==track)return true;
   if(v.voice)v.voice.stop();
-  if(v.osc){try{v.osc.stop(now+.012);}catch{}}
+  if(v.osc){try{v.osc.stop(now);}catch{}}
   return false;
  });
 }
 function stop(reason='Stopped; loops retained'){
- clearInterval(timer);timer=null;pending=null;epoch=null;clearVoices();message=reason;render();
+ generation++;busy=false;clearInterval(timer);timer=null;pending=null;epoch=null;clearVoices();
+ for(const t of tracks){t.cycle=0;t.index=0;}
+ message=reason;render();
 }
 function start(){
  epoch=clock()+4*beat+.10;nextBeat=-4;
@@ -1692,16 +1703,23 @@ function start(){
  timer=setInterval(tick,25);tick();
 }
 async function action(id){
- if(busy)return;
+ // STOP and CLEAR must invalidate even a still-pending audio unlock.
  if(id==='stop'){stop();return;}
  if(id==='clear'){stop('Both tracks cleared');for(const t of tracks)t.events=[];render();return;}
+ if(busy)return;
  if(id==='click'){clickOn=!clickOn;render();return;}
  if(id!=='play'&&id!=='rec0'&&id!=='rec1')return;
  if(id==='play'&&epoch!==null)return;
  if(pending){message='Recording already armed';render();return;}
- busy=true;
+ if(interrupted()){message='Return to the scene to play';render();return;}
+ busy=true;const token=++generation;
  try{
-  if(!await A().unlock()){message='Enable sound first';return;}
+  const ok=await A().unlock();
+  if(token!==generation)return;
+  if(interrupted()){stop('Interrupted; loops retained');return;}
+  if(!ok){message='Enable sound first';return;}
+  observeAudio();
+  if(A()?.ctx?.state!=='running'){stop('Audio interrupted; loops retained');return;}
   if(epoch===null)start();
   if(id==='play'){message='Playing';return;}
   const k=Number(id.slice(-1)),now=clock();
@@ -1710,8 +1728,8 @@ async function action(id){
   pending={track:k,start:epoch+cycle*length,end:epoch+(cycle+1)*length,cycle,events:[]};
   // Keep the committed take until a nonempty replacement completes.
   message='Track '+(k+1)+' armed';
- }catch(e){message='Audio unavailable';console.warn(e);}
- finally{busy=false;render();}
+ }catch(e){if(token===generation){message='Audio unavailable';console.warn(e);}}
+ finally{if(token===generation){busy=false;render();}}
 }
 function capture(sound,now){
  const p=pending;
@@ -1727,6 +1745,7 @@ function metronome(when,accent){
 }
 function tick(){
  if(epoch===null)return;
+ if(interrupted()||A()?.ctx?.state!=='running'){stop('Interrupted; loops retained');return;}
  const now=clock(),horizon=now+lookahead;
  owned=owned.filter(v=>v.end>now);
  visualQueue=visualQueue.filter(v=>{if(v.when>now)return true;if(now-v.when<.15&&!document.hidden)window.SonoriumVisual?.(v.sound);return false;});
@@ -1794,7 +1813,10 @@ document.addEventListener('DOMContentLoaded',()=>{
  };
  if(scene.hasLoaded)init();else scene.addEventListener('loaded',init,{once:true});
  document.querySelectorAll('[data-loop]').forEach(e=>e.addEventListener('click',()=>action(e.dataset.loop)));
- window.addEventListener('pagehide',()=>stop());
+ scene.addEventListener('enter-vr',()=>{observeSession();xrVisibilityChanged();});
+ scene.addEventListener('exit-vr',()=>{detachSession();stopIfActive('VR exited; loops retained');});
+ document.addEventListener('visibilitychange',()=>{if(interrupted())stopIfActive('Page hidden; loops retained');});
+ window.addEventListener('pagehide',()=>{detachSession();stopIfActive('Page left; loops retained');});
  render();
 });
 })();
@@ -1840,5 +1862,5 @@ document.addEventListener('DOMContentLoaded',()=>{
 <a-entity court-hand="hand:right"></a-entity>
 </a-entity>
 </a-scene>
-<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SONORIUM v0.14</small><h1>The Resonance Dome</h1><div id="body"><p>Start at the Threshold. Walk toward the Buga-inspired sphere and play the 24 hanging notes, or explore the seven existing creative courts arranged around the dome. Breath and Reflection are quiet alcoves. Return to Arrival for the original lookout and Descent. Quest: left stick walk, right stick snap turn. Put down controllers and switch to hands to create. Desktop: WASD, Q/E turn, J jump. Quest: left X jumps. Water: open palms upward, hold still, then tilt to pour. Water is available away from material workbenches.</p><nav><button data-place='threshold'>Dome Entry</button> <button data-place='halo'>Harmonic Halo</button> <button data-place='breath'>Breath</button> <button data-place='reflection'>Reflection</button> <button data-place='arrival'>Arrival</button> <button data-place='overlook'>Lookout</button> <button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button> <button data-place='foundry'>Foundry</button> <button data-place='levitation'>Levitate</button> <button data-place='sand'>Sand</button> <button data-place='cymatics'>Cymatics</button></nav><details open style="padding:10px;margin:8px 0;background:#102d33;border:1px solid #557b73;border-radius:8px"><summary>The Descent</summary><p id="descent-status" role="status">Find the hidden stone door in the arrival hall, then enter the Quiet Hollow.</p><button id="descent-ride">Begin slide</button> <button id="descent-still">Enter without motion</button> <button id="descent-skip">Skip ride</button> <button id="descent-return">Return from roots</button><p>In the Quiet Hollow, use the glowing plaques. During the slide, X or Quest B skips to the chamber. Reduced visual motion skips the ride.</p></details><details style="padding:10px;margin:8px 0;background:#102d33;border:1px solid #557b73;border-radius:8px"><summary>Cymatics Court controls</summary><p>Visit Cymatics above, then select a frequency. Drive controls grain movement and bounce; at zero grains stop. Volume changes audible tone only; toggle Sound on/off to hear it. Idealized square plate model, not measured universal frequencies.</p><p id="cym-desktop-status" role="status">125 Hz · sound muted</p><button data-cym-action="p0">125 Hz</button> <button data-cym-action="p1">250 Hz</button> <button data-cym-action="p2">425 Hz</button> <button data-cym-action="p3">625 Hz</button> <button data-cym-action="down">−5 Hz</button> <button data-cym-action="up">+5 Hz</button> <button data-cym-action="ampdown">Drive −</button> <button data-cym-action="ampup">Drive +</button> <button data-cym-action="mute">Sound on/off</button> <button data-cym-action="freeze">Freeze/release</button> <button data-cym-action="reset">Scatter</button> <button data-cym-action="voldown">Vol −</button> <button data-cym-action="volup">Vol +</button></details><section style="padding:10px;margin:8px 0;background:#102d33;border:1px solid #557b73;border-radius:8px"><strong>Breath of Flight</strong><p id="flight-status" role="status">Visit the ocean lookout to unlock flight.</p><p>Choose Lookout above. Hold Space (Quest A) while gently inhaling and release to exhale. Complete three cycles. F/A toggles flight. WASD/left stick moves; Q/E or right stick vertical changes height. 1–3 or right stick click changes speed. Shift boosts on desktop. R/B returns to the lookout.</p></section><section style="padding:10px;margin:8px 0;background:#102d33;border:1px solid #557b73;border-radius:8px"><strong>Scanned mountain shell</strong><p id="scan-status" role="status">Preparing landscape...</p><small id="landscape-fps"></small><p style="font-size:12px">Powered by <a style="color:#b9e6d8" href="https://polyhaven.com/a/rock_face_01" target="_blank" rel="noopener">Poly Haven · Rock Face 01</a> (Dario Barresi, CC0).</p><button id="scan-retry">Retry online</button> <button id="scan-rotate">Rotate rear wall 90°</button> <button id="scan-extra">Load optional Rock Face 02</button><p style="font-size:12px">If automatic loading fails, download 1K glTF, extract the ZIP, then select the entire extracted folder:</p><input id="scan-folder" type="file" webkitdirectory multiple style="max-width:100%"><p style="font-size:12px">Or select model and all its textures manually:</p><input id="scan-files" type="file" multiple accept=".gltf,.glb,.bin,.png,.jpg,.jpeg,.webp" style="max-width:100%"></section><details open style="padding:10px;margin:8px 0;background:#102d33;border:1px solid #557b73;border-radius:8px"><summary>Sonorium · two-track loop recorder</summary><p>100 BPM, four bars. Select REC 1 or REC 2, wait for the count-in, then play Halo, Tide or Garden. Loops automatically repeat. Existing tracks keep playing while you record another. STOP retains completed tracks; an empty or cancelled replacement keeps the previous take. PLAY restarts them; CLEAR ALL removes both. Click toggles the metronome. VR: look and pinch or use a controller ray on the loop panels at the Halo, Tide and Garden.</p><p id="sonorium-status" role="status">Ready</p><button data-loop="rec0">Rec 1</button> <button data-loop="rec1">Rec 2</button> <button data-loop="play">Play</button> <button data-loop="stop">Stop</button> <button data-loop="clear">Clear all</button> <button data-loop="click">Click on/off</button></details><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="gongrub" style="touch-action:none">Hold: rub</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: use controller rays or point and pinch court plaques. Touch Tide or the gong with your index finger; sweep the gong for friction tones and rest your palm to damp. Garden stones use ray or pinch. Stay stationary in a clear play area.</p></div></main>
+<main id="hud"><button id="collapse" aria-label="Toggle panel">−</button><small>IMAGINATION ENGINE / SONORIUM v0.14</small><h1>The Resonance Dome</h1><div id="body"><p>Start at the Threshold. Walk toward the Buga-inspired sphere and play the 24 hanging notes, or explore the seven existing creative courts arranged around the dome. Breath and Reflection are quiet alcoves. Return to Arrival for the original lookout and Descent. Quest: left stick walk, right stick snap turn. Put down controllers and switch to hands to create. Desktop: WASD, Q/E turn, J jump. Quest: left X jumps. Water: open palms upward, hold still, then tilt to pour. Water is available away from material workbenches.</p><nav><button data-place='threshold'>Dome Entry</button> <button data-place='halo'>Harmonic Halo</button> <button data-place='breath'>Breath</button> <button data-place='reflection'>Reflection</button> <button data-place='arrival'>Arrival</button> <button data-place='overlook'>Lookout</button> <button data-place='garden'>Garden</button> <button data-place='tide'>Tide</button> <button data-place='gong'>Echo</button> <button data-place='foundry'>Foundry</button> <button data-place='levitation'>Levitate</button> <button data-place='sand'>Sand</button> <button data-place='cymatics'>Cymatics</button></nav><details open style="padding:10px;margin:8px 0;background:#102d33;border:1px solid #557b73;border-radius:8px"><summary>The Descent</summary><p id="descent-status" role="status">Find the hidden stone door in the arrival hall, then enter the Quiet Hollow.</p><button id="descent-ride">Begin slide</button> <button id="descent-still">Enter without motion</button> <button id="descent-skip">Skip ride</button> <button id="descent-return">Return from roots</button><p>In the Quiet Hollow, use the glowing plaques. During the slide, X or Quest B skips to the chamber. Reduced visual motion skips the ride.</p></details><details style="padding:10px;margin:8px 0;background:#102d33;border:1px solid #557b73;border-radius:8px"><summary>Cymatics Court controls</summary><p>Visit Cymatics above, then select a frequency. Drive controls grain movement and bounce; at zero grains stop. Volume changes audible tone only; toggle Sound on/off to hear it. Idealized square plate model, not measured universal frequencies.</p><p id="cym-desktop-status" role="status">125 Hz · sound muted</p><button data-cym-action="p0">125 Hz</button> <button data-cym-action="p1">250 Hz</button> <button data-cym-action="p2">425 Hz</button> <button data-cym-action="p3">625 Hz</button> <button data-cym-action="down">−5 Hz</button> <button data-cym-action="up">+5 Hz</button> <button data-cym-action="ampdown">Drive −</button> <button data-cym-action="ampup">Drive +</button> <button data-cym-action="mute">Sound on/off</button> <button data-cym-action="freeze">Freeze/release</button> <button data-cym-action="reset">Scatter</button> <button data-cym-action="voldown">Vol −</button> <button data-cym-action="volup">Vol +</button></details><section style="padding:10px;margin:8px 0;background:#102d33;border:1px solid #557b73;border-radius:8px"><strong>Breath of Flight</strong><p id="flight-status" role="status">Visit the ocean lookout to unlock flight.</p><p>Choose Lookout above. Hold Space (Quest A) while gently inhaling and release to exhale. Complete three cycles. F/A toggles flight. WASD/left stick moves; Q/E or right stick vertical changes height. 1–3 or right stick click changes speed. Shift boosts on desktop. R/B returns to the lookout.</p></section><section style="padding:10px;margin:8px 0;background:#102d33;border:1px solid #557b73;border-radius:8px"><strong>Scanned mountain shell</strong><p id="scan-status" role="status">Preparing landscape...</p><small id="landscape-fps"></small><p style="font-size:12px">Powered by <a style="color:#b9e6d8" href="https://polyhaven.com/a/rock_face_01" target="_blank" rel="noopener">Poly Haven · Rock Face 01</a> (Dario Barresi, CC0).</p><button id="scan-retry">Retry online</button> <button id="scan-rotate">Rotate rear wall 90°</button> <button id="scan-extra">Load optional Rock Face 02</button><p style="font-size:12px">If automatic loading fails, download 1K glTF, extract the ZIP, then select the entire extracted folder:</p><input id="scan-folder" type="file" webkitdirectory multiple style="max-width:100%"><p style="font-size:12px">Or select model and all its textures manually:</p><input id="scan-files" type="file" multiple accept=".gltf,.glb,.bin,.png,.jpg,.jpeg,.webp" style="max-width:100%"></section><details open style="padding:10px;margin:8px 0;background:#102d33;border:1px solid #557b73;border-radius:8px"><summary>Sonorium · two-track loop recorder</summary><p>100 BPM, four bars. Select REC 1 or REC 2, wait for the count-in, then play Halo, Tide or Garden. Loops automatically repeat. Existing tracks keep playing while you record another. STOP retains completed tracks; an empty or cancelled replacement keeps the previous take. Leaving VR or hiding the page stops playback; PLAY restarts it with a fresh count-in. Tracks stay in memory until the page is reloaded or closed. CLEAR ALL removes both. Click toggles the metronome. VR: look and pinch or use a controller ray on the loop panels at the Halo, Tide and Garden.</p><p id="sonorium-status" role="status">Ready</p><button data-loop="rec0">Rec 1</button> <button data-loop="rec1">Rec 2</button> <button data-loop="play">Play</button> <button data-loop="stop">Stop</button> <button data-loop="clear">Clear all</button> <button data-loop="click">Click on/off</button></details><button id="sound">Enable sound</button> <button id="enter">Enter VR</button><div id="keys"></div><div><button id="gongtest">Gong center</button> <button id="gongrim">Gong rim</button> <button id="gongrub" style="touch-action:none">Hold: rub</button> <button id="damp">Damp</button></div><label>Volume <input id="volume" type="range" min="0" max="1" step=".05" value=".45"></label><label><input id="quiet" type="checkbox"> Reduced visual motion</label><p id="status" role="status">Choose any note to begin.</p><small id="count"></small> <button id="reset">Reset discoveries</button><p id="note">Screen: click notes or use 1–0 and Q–T. Quest: use controller rays or point and pinch court plaques. Touch Tide or the gong with your index finger; sweep the gong for friction tones and rest your palm to damp. Garden stones use ray or pinch. Stay stationary in a clear play area.</p></div></main>
 </body></html>
