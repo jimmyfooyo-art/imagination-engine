@@ -23,6 +23,7 @@ function ground(x,n){
  let h=mix(cliff,east,smooth(river+15,river+28,x));
  h-=9.6*Math.exp(-((x+5.6)**2/7+(n-12)**2/27));
  h+=9.7*Math.exp(-((x+17)**2/54+(n-53)**2/45));
+ h+=26.8*Math.exp(-((x-61)**2/85+(n-81)**2/115));
  h+=32*Math.exp(-((x-31)**2/55+(n-53)**2/130));
  if(n>=-8&&n<=84&&x>-12&&x<24){
   const {s,dist}=nearest(x,n);
@@ -74,7 +75,7 @@ function terrain(){
  // Continuous outer hills close the ends of the river and turn all visible banks into landforms.
  const outer=new Surface();const xx=[-310,-49,97.47,310],nn=[-310,-43,155.65,380];
  for(let iz=0;iz<3;iz++)for(let ix=0;ix<3;ix++){if(ix===1&&iz===1)continue;
- outer.grid(12,12,(i,j)=>{const x=mix(xx[ix],xx[ix+1],j/12),n=mix(nn[iz],nn[iz+1],i/12);
+ outer.grid(10,10,(i,j)=>{const x=mix(xx[ix],xx[ix+1],j/10),n=mix(nn[iz],nn[iz+1],i/10);
  const beyond=Math.max(0,-43-n,n-155.65,-49-x,x-97.47);const ridges=smooth(0,80,beyond)*(-16+6*Math.sin(n*.025+x*.009)+6*Math.cos(x*.039-n*.013));const h=mix(ground(x,n),-52+8*Math.sin(n*.019+x*.014),smooth(0,65,beyond))+ridges*.12;
  return [point(x,h,n),x*.049,n*.04,0x70847d];});}outer.build(cliffMat);
 }
@@ -133,13 +134,24 @@ function falls(){
  float streak=smoothstep(.34,.78,strands)*(.33+.67*tear);
  float veil=noise(vec2(u*52.+sin(y*2.+t)*.7,y*12.+t*5.5));streak=mix(streak,veil*.72,.26);float foot=pow(1.-y,3.);vec3 col=mix(vec3(.21,.32,.34),vec3(.90,.92,.85),streak*.52+foot*.18+.28);
  gl_FragColor=vec4(col,edge*(.24+.80*streak+.21*foot)*smoothstep(0.,.085,y)*(.68+.32*smoothstep(.18,.82,noise(vec2(u*9.,y*6.+t*.75)))));`,{transparent:true,depthWrite:false});
- const g=new Surface();
- const curtain=(x,n,top,low,width,angle)=>g.grid(30,24,(r,j)=>{const a=j/24,y=r/30,b=(a-.5)*width,drift=.52*(1-y)+.12*Math.sin(a*41+y*4);
- return [point(x+Math.sin(angle)*b+drift, mix(low,top,y)+.19*Math.sin(a*14)*y,n+Math.cos(angle)*b),a,y];});
+ const g=new Surface(),lips=new Surface(),inlets=new Surface();
+ function spillway(x,n,top,low,width,angle){
+ const run=width<4?2.8:5.4;
+ const crest=(a)=>point(x+Math.sin(angle)*(a-.5)*width+.12*Math.sin(a*41),top+.19*Math.sin(a*14),n+Math.cos(angle)*(a-.5)*width);
+ const section=(a,k)=>{const p=crest(a);p.x-=run*k;p.y+=.22*k+.10*Math.sin(a*13+k*7)*k;return p;};
+ inlets.grid(6,26,(r,j)=>{const a=j/26,k=r/6,p=section(a,k);p.y+=.018;return [p,a,run*(1-k)];});
+ // Continue each wet crest into a solid, undercut hydraulic lip. Its contact line
+ // follows the curtain sampling so the stream remains attached from all viewing angles.
+ lips.grid(5,26,(r,j)=>{const a=j/26,k=r/5,p=crest(a);p.x-=.18+.46*k+.16*Math.sin(a*18+k)*k;p.y-=k*(1.15+Math.sin(a*7)*.30);return [p,p.z*.48,p.y*.48,0xb0a690];});
+ for(const a of [0,1])lips.grid(3,8,(r,j)=>{const p=section(a,j/8);p.y-=r*.42;return [p,p.x*.48,p.y*.48,0x938978];});
+ lips.grid(6,26,(r,j)=>{const p=section(j/26,r/6);p.y-=1.2;return [p,p.x*.45,p.z*.45,0x706e63];});
+ }
+ const curtain=(x,n,top,low,width,angle)=>{spillway(x,n,top,low,width,angle);g.grid(30,24,(r,j)=>{const a=j/24,y=r/30,b=(a-.5)*width,drift=.52*(1-y)+.12*Math.sin(a*41+y*4);
+ return [point(x+Math.sin(angle)*b+drift, mix(low,top,y)+.19*Math.sin(a*14)*y,n+Math.cos(angle)*b),a,y];});};
  curtain(-4.3,10.3,29.1,15.5,5,.20);curtain(-3.7,13.8,28.75,15.8,1.9,.31);
  curtain(-2.0,35.8,27.5,8.3,11.8,.12);curtain(-1.25,28.9,26.6,10.6,2.65,.32);
  curtain(66,79,27.4,-.2,5,.82);curtain(61.2,87,23.2,0,3.3,.93);
- g.build(m).renderOrder=3;
+ g.build(m).renderOrder=3;lips.build(cutStone);inlets.build(waterMaterial('run'));
 }
 function mist(){
  const m=shader(`vec2 v=vUv-.5;float t=time*.043;float cloud=noise(vUv*5.+vec2(t,0.))*.63+noise(vUv*12.-t)*.37;
@@ -248,16 +260,20 @@ function rockForms(){
  for(const v of [0,1])out.grid(3,25,(r,j)=>{const p=shape(j/25,v,r/3);p.y=shape(j/25,v,0).y+r/3*depth;return [p,p.x*.20,p.y*.22,0xbab19b];});
  for(const u of [0,1])out.grid(3,13,(r,j)=>{const p=shape(u,j/13,0);p.y+=r/3*depth;return [p,p.z*.2,p.y*.22,0xa9997c];});
  }
- brow(-4.4,27.48,-1.4,10.8,5.8,2.4);brow(-7.65,22.55,35.2,12.3,15,3.9);out.build(cliffMat);
+ brow(-4.4,27.48,-1.4,10.8,5.8,2.4);brow(-8.2,22.35,35.6,11.3,13.7,3.45);out.build(cliffMat);
  // A perched stream gathers on the lip before it falls outside the gallery.
- const feed=new Surface();feed.grid(7,12,(r,j)=>[point(-13+j*.945,26.67+.15*Math.sin(j*.24),30.4+r*1.52),r/7,j*.63]);feed.build(waterMaterial('run'));
+ 
 }
-async function scans(){
+async function loadScan(name){
  const holder=document.createElement('a-entity');holder.setAttribute('visible','false');
  const pending=new Promise((resolve,reject)=>{holder.addEventListener('model-loaded',e=>resolve(e.detail.model),{once:true});holder.addEventListener('model-error',reject,{once:true});});
- scene.appendChild(holder);holder.setAttribute('gltf-model','url(art/strata.glb)');
+ scene.appendChild(holder);holder.setAttribute('gltf-model','url(art/'+name+'.glb)');
  const model=await pending;let geom;model.traverse(o=>{if(o.isMesh&&!geom)geom=o.geometry.clone();});holder.remove();if(!geom)throw Error('Scan has no mesh');
  geom.computeBoundingBox();const center=geom.boundingBox.getCenter(V());geom.translate(-center.x,-center.y,-center.z);
+ return geom;
+}
+async function scans(){
+ const [geom,lightGeometry]=await Promise.all([loadScan('strata'),loadScan('strata-distance')]);
  const base=tex('art/strata-diff.webp'),normal=tex('art/strata-nor_gl.webp',{color:false}),arm=tex('art/strata-arm.webp',{color:false});for(const t of [base,normal,arm])t.flipY=false;
  const m=mat({map:base,normalMap:normal,normalScale:new T.Vector2(.62,.62),roughnessMap:arm,roughness:.93});
  const arr=[];const place=(x,h,n,w,ht,dep,yaw,roll=0)=>arr.push({p:point(x,h,n),s:V(w/2.71,ht/2.48,dep/2.14),rot:[0,yaw,roll]});
@@ -265,7 +281,13 @@ async function scans(){
  for(let i=0;i<15;i++){const n=range(-10,105),x=shelf(n)+range(3,7),h=ground(x,n);if(nearest(x,n).dist<6||Math.hypot(x-5,n-79)<12)continue;place(x,h-1,n,range(2.5,6.2),range(3,7),range(2.3,5),range(0,tau));}
  for(const a of [[-4,3.9,76.2,2,2.3,2,1],[1.8,4,83.2,2.7,1.3,2,2.3],[11.3,3.8,81.9,2.6,1.7,1.9,2.1]])place(...a);
  // Smaller clusters allow frustum culling behind the visitor.
- for(let i=-1;i<5;i++){const group=arr.filter(a=>Math.floor(-a.p.z/28)===i);batch(geom,m,group);}
+ for(let i=-1;i<5;i++){
+  const group=arr.filter(a=>Math.floor(-a.p.z/28)===i);if(!group.length)continue;
+  const center=group.reduce((v,a)=>v.add(a.p),V()).multiplyScalar(1/group.length);
+  const relative=group.map(a=>({...a,p:a.p.clone().sub(center)}));
+  const lod=new T.LOD();lod.name='Stratified cliff';lod.position.copy(center);
+  lod.addLevel(batch(geom,m,relative),0);lod.addLevel(batch(lightGeometry,m,relative),32,.12);world.add(lod);
+ }
 }
 function start(){
  scene.object3D.add(world);scene.object3D.fog=new T.FogExp2(0xbcc9c5,.0048);

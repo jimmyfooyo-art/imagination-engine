@@ -4,7 +4,7 @@ The game loads its assets from the same origin. The production slice uses the ve
 
 | Source asset | Artist | Shipped treatment |
 | --- | --- | --- |
-| [Rock Face 02](https://polyhaven.com/a/rock_face_02) | Dario Barresi and Rico Cilliers | Blender-decimated mesh, 2,453 triangles, instanced in spatial groups. Color, tangent normal and packed roughness maps recompressed as WebP. |
+| [Rock Face 02](https://polyhaven.com/a/rock_face_02) | Dario Barresi and Rico Cilliers | Blender-decimated mesh, 2,453 triangles at close range, 561 triangles at distance, instanced in spatial groups. Color, tangent normal and packed roughness maps recompressed as WebP. |
 | [Rock Face](https://polyhaven.com/a/rock_face) | Greg Zaal and Dario Barresi | Tiling photographic color, normal and roughness. Reduced saturation in the color map. |
 | [Stone Tiles](https://polyhaven.com/a/stone_tiles) | Christopher Melani | Photographic paving, tangent normal and roughness. |
 | [Rock Boulder Dry](https://polyhaven.com/a/rock_boulder_dry) | Dimitrios Savva and Rico Cilliers | Recompressed color map for the worn flume and cliff outcrops. |
