@@ -55,7 +55,10 @@ function tick(ms,delta){
  const turn=axis(r,0);if(Math.abs(turn)>.67&&!snap){snap=true;turnAroundHead(-Math.sign(turn)*Math.PI/6,position);}if(Math.abs(turn)<.27)snap=false;
  const p=rig.object3D.position;
  if(mode==='ride'){
- rideT+=dt/36;const u=clamp(rideT,0,1),s=u*u*(3-2*u),v=world.route.getPointAt(s);p.copy(v);p.y+=.12;
+ // Collision substeps are capped for walking. The slide follows visible elapsed time
+  // so low desktop frame rates do not stretch the descent.
+  const visible=!document.hidden&&(!session?.visibilityState||session.visibilityState==='visible');
+  if(visible)rideT+=clamp((delta||0)/1000,0,1)/36;const u=clamp(rideT,0,1),s=u*u*(3-2*u),v=world.route.getPointAt(s);p.copy(v);p.y+=.12;
  if(!session){const tangent=world.route.getTangentAt(s);const desired=Math.atan2(-tangent.x,-tangent.z);if(!document.body.matches(':active')&&!dragSinceRide){aim(desired,-.10);}}
  if(u===1){viewpoint('pool');notice('Still pool');}return;
  }
