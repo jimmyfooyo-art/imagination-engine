@@ -30,7 +30,7 @@ function ground(x,n){
   const poolDist=Math.hypot((x-5)/8,(n-78)/6);
   if(poolDist<1.4)h=mix(2.8,h,smooth(.8,1.4,poolDist));
  }
- return h;
+ return mix(h,-14+.13*h,smooth(103,155,n));
 }
 const world=new T.Group(),materials=[],animated=[],updates=[],assets=[];
 function tex(url,{color=true,repeat=true}={}){let complete;assets.push(new Promise(resolve=>{complete=resolve;}));const tx=new T.TextureLoader().load(url,complete,undefined,()=>complete());if(color)tx.colorSpace=T.SRGBColorSpace;if(repeat)tx.wrapS=tx.wrapT=T.RepeatWrapping;tx.anisotropy=4;return tx;}
@@ -55,7 +55,7 @@ const bars=[],rails=[],lamps=[],caps=[],posts=[];
 function beam(list,a,b,w,d=w){const v=b.clone().sub(a),q=new T.Quaternion().setFromUnitVectors(V(0,1,0),v.clone().normalize());list.push({p:a.clone().lerp(b,.5),s:V(w,v.length(),d),q});}
 function lantern(p,scale=1){const h=scale,addY=y=>p.clone().add(V(0,y,0));beam(posts,p,addY(.35*h),.10*h);lamps.push({p:addY(.56*h),s:V(.20*h,.39*h,.20*h)});for(const y of [.355,.775])caps.push({p:addY(y*h),s:V(.31*h,.055*h,.31*h)});for(const x of [-.11,.11])for(const z of [-.11,.11])beam(posts,addY(.37*h).add(V(x*h,0,z*h)),addY(.75*h).add(V(x*h,0,z*h)),.023*h);}
 function sky(){
- const geo=new T.SphereGeometry(870,110,36),p=geo.attributes.position,uv=geo.attributes.uv;
+ const geo=new T.SphereGeometry(870,96,32),p=geo.attributes.position,uv=geo.attributes.uv;
  for(let i=0;i<p.count;i++){const v=V().fromBufferAttribute(p,i).normalize();const lon=Math.atan2(v.x,-v.z),lat=Math.asin(v.y);
  // Each hemisphere wraps back through remote terrain, keeping the seam away from the main vista.
  const u=.50+.47*Math.asin(Math.sin(lon-.29))/(Math.PI/2),vo=.47+.49*Math.tanh(lat*1.43);
@@ -75,7 +75,7 @@ function terrain(){
  const outer=new Surface();const xx=[-310,-49,97.47,310],nn=[-310,-43,155.65,380];
  for(let iz=0;iz<3;iz++)for(let ix=0;ix<3;ix++){if(ix===1&&iz===1)continue;
  outer.grid(12,12,(i,j)=>{const x=mix(xx[ix],xx[ix+1],j/12),n=mix(nn[iz],nn[iz+1],i/12);
- const beyond=Math.max(0,-43-n,n-155.65,-49-x,x-97.47);const ridges=smooth(0,80,beyond)*(-16+6*Math.sin(n*.025+x*.009)+6*Math.cos(x*.039-n*.013));const h=ground(x,n)+ridges;
+ const beyond=Math.max(0,-43-n,n-155.65,-49-x,x-97.47);const ridges=smooth(0,80,beyond)*(-16+6*Math.sin(n*.025+x*.009)+6*Math.cos(x*.039-n*.013));const h=mix(ground(x,n),-52+8*Math.sin(n*.019+x*.014),smooth(0,65,beyond))+ridges*.12;
  return [point(x,h,n),x*.049,n*.04,0x70847d];});}outer.build(cliffMat);
 }
 function flume(){
@@ -123,7 +123,7 @@ function waterMaterial(kind){
  if(useProbe>.5)sky=textureCube(poolProbe,r).rgb;vec3 color=mix(base*(.80+.23*noise(q*2.)),sky,f*${pool?'1.':'.82'});
  float shine=pow(max(0.,dot(r,normalize(vec3(.32,.22,-.92)))),${pool?'170.':'80.'});color+=vec3(1.,.73,.37)*shine*1.3;
  ${run?'float edge=smoothstep(.35,.49,abs(vUv.x-.5));float foam=smoothstep(.68,.88,noise(vec2(q.x*7.,q.y*2.-t*3.))+.22*rip);color+=vec3(.57,.56,.50)*edge*foam;':''}
- gl_FragColor=vec4(color,1.);`);
+ color=mix(color,vec3(.27,.37,.40),.83*smoothstep(55.,175.,distance(cameraPosition,wp)));gl_FragColor=vec4(color,1.);`);
 }
 function falls(){
  const m=shader(`
@@ -223,7 +223,7 @@ function vegetation(){
 function buttresses(){
  const geo=new Surface();
  function spur(x,h,n,rx,ry,rz,phase){
- const radii=[.33,.74,.94,.89,1,.91,.97,.75,.32],ys=[-1,-.89,-.57,-.46,-.16,-.08,.32,.78,1];
+ const radii=[.06,.74,.94,.89,1,.91,.97,.75,.04],ys=[-1,-.89,-.57,-.46,-.16,-.08,.32,.78,1];
  geo.grid(8,26,(r,j)=>{const a=j*tau/26,rr=radii[r]*(1+.13*Math.sin(a*3+phase)+.075*Math.sin(a*7+phase+r*.67));
  const xx=x+Math.cos(a)*rx*rr+(r-4)*.08,nn=n+Math.sin(a)*rz*rr,yy=h+ry*(ys[r]+.08*Math.sin(a*3+phase)+.035*Math.sin(a*6+r));
  return [point(xx,yy,nn),j/26*(rx+rz)*.56+r*.035,yy*.42,new T.Color().setRGB(.48+.043*r,.48+.039*r,.46+.032*r)];});
@@ -248,7 +248,7 @@ function rockForms(){
  for(const v of [0,1])out.grid(3,25,(r,j)=>{const p=shape(j/25,v,r/3);p.y=shape(j/25,v,0).y+r/3*depth;return [p,p.x*.20,p.y*.22,0xbab19b];});
  for(const u of [0,1])out.grid(3,13,(r,j)=>{const p=shape(u,j/13,0);p.y+=r/3*depth;return [p,p.z*.2,p.y*.22,0xa9997c];});
  }
- brow(-9.2,26.9,11.1,11.9,10.4,2.6);brow(-4.4,27.48,-1.4,10.8,5.8,2.4);brow(-7.65,22.55,35.2,12.3,15,3.9);out.build(cliffMat);
+ brow(-4.4,27.48,-1.4,10.8,5.8,2.4);brow(-7.65,22.55,35.2,12.3,15,3.9);out.build(cliffMat);
  // A perched stream gathers on the lip before it falls outside the gallery.
  const feed=new Surface();feed.grid(7,12,(r,j)=>[point(-13+j*.945,26.67+.15*Math.sin(j*.24),30.4+r*1.52),r/7,j*.63]);feed.build(waterMaterial('run'));
 }
@@ -269,16 +269,21 @@ async function scans(){
 }
 function start(){
  scene.object3D.add(world);scene.object3D.fog=new T.FogExp2(0xbcc9c5,.0048);
- const sun=new T.DirectionalLight(0xffe6bc,2.2);sun.position.set(55,31,-63);world.add(sun);
+ const sun=new T.DirectionalLight(0xffe6bc,2.2);sun.position.set(55,31,-63);sun.target.position.set(2,16,-37);sun.position.copy(sun.target.position).add(V(55,38,-64));world.add(sun.target,sun);
+ sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);Object.assign(sun.shadow.camera,{left:-49,right:49,top:46,bottom:-46,near:1,far:180});sun.shadow.bias=-.00032;sun.shadow.normalBias=.065;sun.shadow.camera.updateProjectionMatrix();
  world.add(new T.HemisphereLight(0xe1ecfb,0x8c7b61,1.42));
  for(const a of [[-2.8,25.5,-1.2],[-4.2,5.0,78.9]]){const light=new T.PointLight(0xffbd6a,12,7);light.position.copy(point(...a));world.add(light);}
  sky();terrain();flume();falls();poolAndRiver();structures();rockForms();buttresses();vegetation();mist();
  const box=new T.BoxGeometry(1,1,1);batch(box,timber,bars);batch(box,timber,rails);batch(box,metal,posts);batch(new T.CylinderGeometry(.49,.43,1,8),glass,lamps);batch(new T.CylinderGeometry(.48,.61,1,8),metal,caps);
- const positions={overlook:{p:point(-2.25,24.58,-2.8),yaw:-.34,pitch:-.12},gallery:{p:point(-7.6,16.75,35.5),yaw:-.64,pitch:-.06},pool:{p:point(8.6,4.04,83.9),yaw:Math.PI-.21,pitch:.01},air:{p:point(39,26,31),yaw:.82,pitch:-.13}};
+ const positions={overlook:{p:point(-.56,24.52,.28),yaw:-.34,pitch:-.16},gallery:{p:point(-7.6,16.75,35.5),yaw:-.64,pitch:-.06},pool:{p:point(8.6,4.04,83.9),yaw:Math.PI-.21,pitch:.01},air:{p:point(39,26,31),yaw:.82,pitch:-.13}};
  const api={world,scene,point,route,samples,nearest,ground,positions,ready:false,
  tick(t,cam){for(const m of animated)m.uniforms.time.value=t;for(const update of updates)update(t,cam);}};
  window.RainWorld=api;scans().then(async()=>{
  await Promise.all(assets);
+ // The sun and architectural casters are fixed. Reuse a single depth atlas throughout the visit.
+ world.traverse(o=>{if(!o.isMesh||o.material.isShaderMaterial||o.material.depthWrite===false)return;o.castShadow=true;o.receiveShadow=!!o.material.isMeshStandardMaterial;});
+ const shadow=scene.renderer.shadowMap;shadow.enabled=true;shadow.type=T.PCFShadowMap;shadow.autoUpdate=false;shadow.needsUpdate=true;
+
  const still=world.userData.pool,rt=new T.WebGLCubeRenderTarget(128),camera=new T.CubeCamera(.15,1100,rt);
  camera.position.copy(point(5,4.15,79));still.visible=false;camera.update(scene.renderer,scene.object3D);still.visible=true;
  still.material.uniforms.poolProbe.value=rt.texture;still.material.uniforms.useProbe.value=1;
