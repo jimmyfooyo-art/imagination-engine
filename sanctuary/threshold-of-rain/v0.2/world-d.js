@@ -70,7 +70,7 @@ class Surface{
  quad(a,b,c,d){this.ix.push(a,b,d,b,c,d);}
  grid(rows,cols,fn,flip=false){const base=this.xyz.length/3;for(let r=0;r<=rows;r++)for(let j=0;j<=cols;j++){const a=fn(r,j);this.vert(...a);}
  for(let r=0;r<rows;r++)for(let j=0;j<cols;j++){const a=base+r*(cols+1)+j,b=a+1,d=a+cols+1;if(flip)this.quad(a,d,d+1,b);else this.quad(a,b,d+1,d);}}
- build(m){const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(this.xyz,3));g.setAttribute('uv',new T.Float32BufferAttribute(this.uv,2));g.setAttribute('color',new T.Float32BufferAttribute(this.rgb,3));g.setIndex(this.ix);g.computeVertexNormals();return add(g,m);}
+ build(m,protect=false){if(protect){const kept=[];for(let i=0;i<this.ix.length;i+=3){const p=this.ix.slice(i,i+3).map(k=>V(...this.xyz.slice(k*3,k*3+3)));const probes=[...p,p[0].clone().lerp(p[1],.5),p[1].clone().lerp(p[2],.5),p[2].clone().lerp(p[0],.5),p[0].clone().add(p[1]).add(p[2]).multiplyScalar(1/3)];if(!probes.some(q=>slideClearance(q,.25)))kept.push(...this.ix.slice(i,i+3));}this.ix=kept;}const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(this.xyz,3));g.setAttribute('uv',new T.Float32BufferAttribute(this.uv,2));g.setAttribute('color',new T.Float32BufferAttribute(this.rgb,3));g.setIndex(this.ix);g.computeVertexNormals();return add(g,m);}
 }
 function add(g,m){const o=new T.Mesh(g,m);world.add(o);return o;}
 function batch(g,m,items){if(!items.length)return;const im=new T.InstancedMesh(g,m,items.length),obj=new T.Object3D();items.forEach((a,i)=>{obj.position.copy(a.p);obj.scale.copy(a.s);obj.rotation.set(0,0,0);if(a.q)obj.quaternion.copy(a.q);else obj.rotation.set(...(a.rot||[0,0,0]));obj.updateMatrix();im.setMatrixAt(i,obj.matrix);if(a.c)im.setColorAt(i,new T.Color(a.c));});im.computeBoundingSphere();world.add(im);return im;}
@@ -120,7 +120,7 @@ function flume(){
  walk.grid(240,3,(r,j)=>{const s=samples[r],w=[1.66,1.85,3.44,3.62][j];return [at(s,w,.46+Math.sin(r*.1)*.024),w*.63,s.u*route.getLength()*.46,0xdcd3bb];},true);walk.build(paving);
  water.grid(240,5,(r,j)=>{const s=samples[r];return [at(s,(j/5-.5)*1.85,.088+.012*Math.sin(j*.8)),j/5,s.u*route.getLength(),0xffffff];},true);
  water.build(waterMaterial('run'));
- for(const k of [12,33,64,102,138,166,200])lantern(at(samples[k],3.40,.47),.95);
+ for(const k of [12,33,64,102,138,166,200]){const p=at(samples[k],3.40,.47);if(!slideClearance(p,.65))lantern(p,.95);}
 }
 const noiseGL=`
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -169,7 +169,7 @@ function falls(){
  curtain(-4.3,10.3,28.7,4.2,.20);curtain(-3.7,13.8,28.0,1.5,.31);
  curtain(-2.0,35.8,25.3,10.2,.12);curtain(-1.25,28.9,25.5,2.0,.32);
  curtain(66,79,ground(66,79)+.35,4.0,.82);curtain(61.2,87,ground(61.2,87)+.35,2.7,.93);
- g.build(m).renderOrder=3;lips.build(cutStone);catchRock.build(cutStone);
+ g.build(m).renderOrder=3;lips.build(cutStone,true);catchRock.build(cutStone,true);
 
 }
 function mist(){
@@ -276,7 +276,7 @@ function buttresses(){
  spur(-15.4,22.1,53.1,8.3,6.1,6.4,2.65);spur(31.2,19.3,53.3,7.1,10.3,7.8,1.8);
  for(const [x,n,sz] of [[-1,85,1],[12,79,1.1],[2,74,.85],[-.7,81,.85],[5,15,1.4],[-2,7,1.05],[-1.6,22,1.65],[3.5,28,1.45]]){
  const h=ground(x,n);spur(x,h+.25,n,sz*1.3,sz*.67,sz,.83+x);}
- geo.build(mat({...bedrock,map:tex('../v0.1/art/quarried-stone.webp'),vertexColors:true,normalScale:new T.Vector2(.76,.76)}));
+ geo.build(mat({...bedrock,map:tex('../v0.1/art/quarried-stone.webp'),vertexColors:true,normalScale:new T.Vector2(.76,.76)}),true);
 }
 function rockForms(){
  // Eroded brows have solid tops, a jagged drip edge and a genuine soffit.
@@ -289,7 +289,7 @@ function rockForms(){
  for(const v of [0,1])out.grid(3,25,(r,j)=>{const p=shape(j/25,v,r/3);p.y=shape(j/25,v,0).y+r/3*depth;return [p,p.x*.20,p.y*.22,0xbab19b];});
  for(const u of [0,1])out.grid(3,13,(r,j)=>{const p=shape(u,j/13,0);p.y+=r/3*depth;return [p,p.z*.2,p.y*.22,0xa9997c];});
  }
- brow(-6.65,27.15,.9,6.8,5.2,1.9);brow(-8.2,22.35,35.6,11.3,13.7,3.45);out.build(cliffMat);
+ brow(-6.65,27.15,.9,6.8,5.2,1.9);brow(-8.2,22.35,35.6,11.3,13.7,3.45);out.build(cliffMat,true);
  // A perched stream gathers on the lip before it falls outside the gallery.
  
 }
