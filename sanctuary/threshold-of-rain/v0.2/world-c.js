@@ -332,7 +332,7 @@ function start(){
  for(const a of [[-2.8,25.5,-1.2],[-4.2,5.0,78.9]]){const light=new T.PointLight(0xffbd6a,12,7);light.position.copy(point(...a));world.add(light);}
  sky();terrain();flume();falls();poolAndRiver();structures();rockForms();buttresses();vegetation();mist();
  const box=new T.BoxGeometry(1,1,1);batch(box,timber,bars);batch(box,timber,rails);batch(box,metal,posts);batch(new T.CylinderGeometry(.49,.43,1,8),glass,lamps);batch(new T.CylinderGeometry(.48,.61,1,8),metal,caps);
- const positions={overlook:{p:point(-.56,24.52,.28),yaw:-.34,pitch:-.16},gallery:{p:point(-7.6,16.75,35.5),yaw:-.64,pitch:-.06},pool:{p:point(8.6,4.04,83.9),yaw:Math.PI-.21,pitch:.01},air:{p:point(39,26,31),yaw:.82,pitch:-.13}};
+ const positions={overlook:{p:point(-.56,24.52,.28),yaw:-.34,pitch:-.16},gallery:{p:point(-7.6,16.75,35.5),yaw:-.64,pitch:-.06},pool:{p:point(8.6,4.04,83.9),yaw:Math.PI-.21,pitch:.01},air:{p:point(39,26,31),yaw:.82,pitch:-.13},bridge:{p:point(-18.5,29,53),yaw:Math.PI/2,pitch:0}};
  const api={world,scene,point,route,samples,nearest,ground,poolFloor,positions,ready:false,
  tick(t,cam){for(const m of animated)m.uniforms.time.value=t;for(const update of updates)update(t,cam);}};
  window.RainWorld=api;window.RainPassages?.build(api);scans().then(async()=>{
