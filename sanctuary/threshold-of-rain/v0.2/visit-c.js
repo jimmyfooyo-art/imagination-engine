@@ -80,7 +80,7 @@ function getPad(session,side){return Array.from(session?.inputSources||[]).find(
 function edge(name,pressed,fn){if(pressed&&!buttons[name])fn();buttons[name]=!!pressed;}
 // Turn the locomotion rig only. Never use an XR camera world position to translate the rig.
 function turnAroundHead(angle){rig.object3D.rotation.y+=angle;}
-function trackedOffset(xr){const p=xr?.getFrame?.()?.getViewerPose?.(xr.getReferenceSpace?.())?.transform?.position;return p&&Math.hypot(p.x,p.z)<1.5?V(p.x,0,p.z).applyAxisAngle(up,rig.object3D.rotation.y):V();}
+function trackedOffset(xr){try{const ref=xr?.getReferenceSpace?.(),frame=xr?.getFrame?.();if(!ref||!frame)return V();const p=frame.getViewerPose(ref)?.transform?.position;return p&&Math.hypot(p.x,p.z)<1.5?V(p.x,0,p.z).applyAxisAngle(up,rig.object3D.rotation.y):V();}catch{return V();}}
 function portalPoint(xr){return rig.object3D.position.clone().add(trackedOffset(xr));}
 function transition(name,into){
  const P=passages(),d=P.doors[name],p=rig.object3D.position;
@@ -125,13 +125,13 @@ function tick(ms,delta){
  const top=mode==='walk'?2.1:boost?18:7.6;speed+=(top-speed)*(1-Math.exp(-6*dt));move.normalize().multiplyScalar(dt*speed*mag);old.copy(p);
  if(P?.active){
   // Explicit interior boundaries share the same floor profile as the ramp.
-  const x=p.x+move.x,z=p.z+move.z,h=P.insideFloor(x,z);
+  const offset=trackedOffset(xr),x=p.x+move.x,z=p.z+move.z,h=P.insideFloor(x+offset.x,z+offset.z);
   if(h!=null){p.x=x;p.z=z;p.y=h;}
   const out=P.exit(portalPoint(xr))||P.exit(p);if(out)transition(out,false);
   return;
  }
  if(mode==='flight'){for(const k of ['x','z','y']){p[k]+=move[k];if(!safeAir(p.x,p.y,p.z))p[k]-=move[k];}}
- else{const x=p.x+move.x,z=p.z+move.z,h=floor(x,-z);if(h>-.5&&x>-38&&x<80&&z>-135&&z<33&&h-p.y<.75&&p.y-h<1.0){p.x=x;p.z=z;p.y+=(h-p.y)*(1-Math.exp(-18*dt));}const entrance=P?.entry(portalPoint(xr))||P?.entry(p);if(entrance)transition(entrance,true);}
+ else{const offset=trackedOffset(xr),x=p.x+move.x,z=p.z+move.z,h=floor(x+offset.x,-z-offset.z);if(h>-.5&&x>-38&&x<80&&z>-135&&z<33&&h-p.y<.75&&p.y-h<1.0){p.x=x;p.z=z;p.y+=(h-p.y)*(1-Math.exp(-18*dt));}const entrance=P?.entry(portalPoint(xr))||P?.entry(p);if(entrance)transition(entrance,true);}
 }
 tick.frames=0;let dragSinceRide=false;
 AFRAME.registerComponent('rain-visit',{tick(t,d){tick(t,d);}});
