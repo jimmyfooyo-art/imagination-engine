@@ -15,7 +15,7 @@ function buildRideProfile(){
  for(let i=0;i<=count;i++){
   const a=world.route.getTangentAt(Math.max(0,(i-2)/count)),b=world.route.getTangentAt(Math.min(1,(i+2)/count));
   const angle=a.angleTo(b),span=ds*(Math.min(count,i+2)-Math.max(0,i-2)),curvature=angle/Math.max(.01,span);
-  v.push(Math.min(3.9,Math.sqrt(1.35/Math.max(.005,curvature))));
+  v.push(Math.min(3.1,Math.sqrt(.95/Math.max(.005,curvature))));
  }
  v[0]=.55;v[count]=.55;
  for(let i=1;i<=count;i++)v[i]=Math.min(v[i],Math.sqrt(v[i-1]**2+2*.85*ds));
