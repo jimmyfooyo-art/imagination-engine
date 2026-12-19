@@ -78,8 +78,10 @@ function listen(p,dir,t){if(!audio||!sounding)return;const {ctx,beds}=audio,L=ct
  for(const [i,b] of beds.entries()){b.filter.frequency.setTargetAtTime(b.hz*(inside?.14:under&&i<2?.49:1),ctx.currentTime,.18);b.amp.gain.setTargetAtTime(inside?0:b.gain*(.93+.07*Math.sin(t*.73+i)),ctx.currentTime,.22);}}
 function getPad(session,side){return Array.from(session?.inputSources||[]).find(s=>s.handedness===side&&s.gamepad)?.gamepad;}
 function edge(name,pressed,fn){if(pressed&&!buttons[name])fn();buttons[name]=!!pressed;}
-// Turn the locomotion rig only. Never use an XR camera world position to translate the rig.
-function turnAroundHead(angle){rig.object3D.rotation.y+=angle;}
+// Turn about the tracked head, not the rig origin, so a stationary head does not swing sideways on a snap.
+// trackedOffset() reads the viewer pose from the XR reference space, not an XR camera world position, so it avoids the
+// stale-coordinate problem Preview C removed. With no pose it returns zero and this reduces to the old rig-only turn.
+function turnAroundHead(angle,xr){const before=trackedOffset(xr);rig.object3D.rotation.y+=angle;const after=trackedOffset(xr);rig.object3D.position.x+=before.x-after.x;rig.object3D.position.z+=before.z-after.z;}
 function trackedOffset(xr){try{const ref=xr?.getReferenceSpace?.(),frame=xr?.getFrame?.();if(!ref||!frame)return V();const p=frame.getViewerPose(ref)?.transform?.position;return p&&Math.hypot(p.x,p.z)<1.5?V(p.x,0,p.z).applyAxisAngle(up,rig.object3D.rotation.y):V();}catch{return V();}}
 function portalPoint(xr){return rig.object3D.position.clone().add(trackedOffset(xr));}
 function transition(name,into){
@@ -104,7 +106,7 @@ function tick(ms,delta){
  if((tick.frames++%6)===0)listen(position,forward,ms*.001);
  const l=getPad(session,'left'),r=getPad(session,'right'),axis=(g,k)=>g?.axes?.[(g.axes.length>=4?2:0)+k]||0;
  edge('a',r?.buttons[4]?.pressed,flight);edge('b',r?.buttons[5]?.pressed,()=>viewpoint('overlook'));edge('x',l?.buttons[4]?.pressed,ride);edge('y',l?.buttons[5]?.pressed,()=>sound().catch(()=>{}));
- const turn=axis(r,0);if(mode!=='ride'&&Math.abs(turn)>.67&&!snap){snap=true;turnAroundHead(-Math.sign(turn)*Math.PI/6);return;}if(Math.abs(turn)<.27)snap=false;
+ const turn=axis(r,0);if(mode!=='ride'&&Math.abs(turn)>.67&&!snap){snap=true;turnAroundHead(-Math.sign(turn)*Math.PI/6,xr);return;}if(Math.abs(turn)<.27)snap=false;
  const p=rig.object3D.position,P=passages();
  if(mode==='walk'&&P?.ready){const q=portalPoint(xr);const gate=P.active?(P.exit(q)||P.exit(p)):(P.entry(q)||P.entry(p));if(gate){transition(gate,!P.active);return;}}
  if(mode==='ride'){
